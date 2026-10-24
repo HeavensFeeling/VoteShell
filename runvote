@@ -5,6 +5,8 @@ PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Chargement des commandes
 source "$PROJECT_DIR/src/commands.sh"
+source "$PROJECT_DIR/src/storage.sh"
+source "$PROJECT_DIR/src/vote.sh"
 
 echo "Bienvenue dans VoteShell !"
 echo "Tapez 'help' pour afficher les commandes."
@@ -20,12 +22,26 @@ while true; do
             echo "Au revoir !"
             break
             ;;
-        "")
-            continue
-            ;;
+
+        testevent)
+          append_event "TEST|$(date +%s)|$(whoami)"
+          printf "%s\n" "Evenement enrgistré"
+          ;;
 
         whoami)
           cmd_whoami
+          ;;
+
+        newvote)
+          newvote
+          ;;
+
+        catvote)
+          catvote "$args"
+          ;;
+
+        "")
+          continue
           ;;
 
         *)
