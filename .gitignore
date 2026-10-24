@@ -1,0 +1,19 @@
+# CLion / JetBrains
+.idea/workspace.xml
+.idea/tasks.xml
+.idea/shelf/
+cmake-build-*/
+
+# Fichiers temporaires
+*.swp
+*.swo
+*~
+*.tmp
+
+# Fichiers compilés
+*.o
+*.out
+
+# Logs et données temporaires
+*.log
+tmp/

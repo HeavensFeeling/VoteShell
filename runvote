@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+
+# Répertoire dans lequel se trouve runvote
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Chargement des commandes
+source "$PROJECT_DIR/src/commands.sh"
+
+echo "Bienvenue dans VoteShell !"
+echo "Tapez 'help' pour afficher les commandes."
+
+while true; do
+    read -r -p "voteshell> " command args || break
+
+    case "$command" in
+        help)
+            show_help
+            ;;
+        exit|quit)
+            echo "Au revoir !"
+            break
+            ;;
+        "")
+            continue
+            ;;
+
+        whoami)
+          cmd_whoami
+          ;;
+
+        *)
+            echo "Commande inconnue : $command"
+            ;;
+    esac
+done
