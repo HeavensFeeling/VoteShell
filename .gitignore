@@ -17,3 +17,6 @@ cmake-build-*/
 # Logs et données temporaires
 *.log
 tmp/
+
+# Dossier de données
+/data/

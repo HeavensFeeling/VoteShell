@@ -7,6 +7,11 @@ PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$PROJECT_DIR/src/commands.sh"
 source "$PROJECT_DIR/src/storage.sh"
 source "$PROJECT_DIR/src/vote.sh"
+source "$PROJECT_DIR/src/state.sh"
+source "$PROJECT_DIR/src/identity.sh"
+
+init_storage || exit 1
+init_identity || exit 1
 
 echo "Bienvenue dans VoteShell !"
 echo "Tapez 'help' pour afficher les commandes."
