@@ -4,6 +4,7 @@ get_vote_status() {
 
   if [[ -z "$vote_id" ]]; then
     echo "Erreur: vote introuvable" >&2
+    return 1
   fi
 
   # 1. Extraction de la date d'expiration et du statut de fermeture
@@ -17,7 +18,7 @@ get_vote_status() {
     $1 == "1" && $3 == id {
       if ($2 == "CREATE") {
         trouve = 1
-        expires = $9
+        expires = $10
       } else if ($2 == "CLOSE") {
         ferme = 1
       }
@@ -35,6 +36,7 @@ get_vote_status() {
     }
   ' "$EVENTS_FILE"); then
     echo "Erreur: vote introuvable" >&2
+    return 1
   fi
 
   # 2. Lecture du résultat

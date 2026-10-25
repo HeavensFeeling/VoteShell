@@ -3,12 +3,16 @@
 # Répertoire dans lequel se trouve runvote
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Chargement des commandes
-source "$PROJECT_DIR/src/commands.sh"
+# Modules fondamentaux
 source "$PROJECT_DIR/src/storage.sh"
-source "$PROJECT_DIR/src/vote.sh"
-source "$PROJECT_DIR/src/state.sh"
 source "$PROJECT_DIR/src/identity.sh"
+
+# Logique métier
+source "$PROJECT_DIR/src/state.sh"
+source "$PROJECT_DIR/src/vote.sh"
+
+# Commandes et interface
+source "$PROJECT_DIR/src/commands.sh"
 
 init_storage || exit 1
 init_identity || exit 1

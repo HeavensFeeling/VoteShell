@@ -7,13 +7,8 @@ decode_field() {
 }
 
 newvote() {
-  local name question mode end_date
-  local expires created_at author vote_id
-  local name64 question64 options64
-  local answer event
-  local -a options=()
-
   # nom du vote
+  local name
   read -r -p "Nom du vote : " name || return 1
 
   if [[ -z "$name" ]]; then
@@ -22,6 +17,7 @@ newvote() {
   fi
 
   # question proposé
+  local question
   read -r -p "Question : " question || return 1
 
   if [[ -z "$question" ]]; then
@@ -30,6 +26,7 @@ newvote() {
   fi
 
   # type de vote
+  local answer
   read -r -p "Choix multiple (o/n) [o] : " answer || return 1
 
   # Si la réponse est vide (touche Entrée), on met "o" par défaut
@@ -37,6 +34,7 @@ newvote() {
       answer="o"
   fi
 
+  local mode
   case "$answer" in
     o|O)
       mode="multiple"
@@ -51,6 +49,7 @@ newvote() {
   esac
 
   # date
+  local end_date
   read -r -p "Date de fin (AAAA-MM-JJ HH:MM) : " end_date || return 1
 
   # on vérifie que la date est donné au bon format
@@ -59,6 +58,7 @@ newvote() {
     return 1
   fi
 
+  local expires created_at
   if ! expires=$(date -d "$end_date" '+%s'); then
     echo "Erreur: date invalide."
     return 1
@@ -74,6 +74,7 @@ newvote() {
   # propositon du vote
   echo "Entrez au moins deux propisitions."
   echo "Laisser vide pour terminer."
+  local -a options=()
 
   while true; do
     local number=$(( ${#options[@]} + 1 ))
@@ -91,24 +92,81 @@ newvote() {
   done
 
   #identité
-  author=$(id -un) || return 1
+  local display_choice display_name
+  read -r -p "Afficher votre nom d'utilisateur ? (o/n) : " display_choice || return 1
+  case "$display_choice" in
+    o|O)
+      display_name=$(id -un) || return 1
+      ;;
+    n|N)
+      display_name=""
+      ;;
+    *)
+      echo "Erreur: répondez par oui ou non (o/n)."
+  esac
+
+  local vote_id
   read -r vote_id < /proc/sys/kernel/random/uuid
 
   #encodage des variables pour prévenir les cas ou il y aurait des | qui est le délimiteur utiliser pour délimiter les champs d'un vote
+  local name64 question64 options64 display_name64 public_key64
   name64=$(encode_field "$name")
   question64=$(encode_field "$question")
-
   options64=$(printf '%s\n' "${options[@]}" | base64 | tr -d '\n')
 
-  printf -v event '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s' "1" "CREATE" "$vote_id" "$created_at" "$author" "$name64" "$question64" "$mode" "$expires" "$options64"
+  display_name64=$(encode_field "$display_name") || return 1
+  public_key64=$(base64 < "$PUBLIC_KEY" | tr -d '\n' ) || return 1
+
+  local payload
+  printf -v payload '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s' "1" "CREATE" "$vote_id" "$created_at" "$USER_ID" "$display_name64" "$name64" "$question64" "$mode" "$expires" "$options64" "$public_key64"
+
+  # SIGNER LE PAYLOAD
+  local operation_file signature_file signature64
+  # fichiers temporaires
+  operation_file=$(mktemp) || return 1
+  signature_file=$(mktemp) || {
+    rm -rf -- "$operation_file"
+    return 1
+  }
+
+  # enregistrer les données a signer
+  if ! printf '%s' "$payload" > "$operation_file"; then
+    rm -rf -- "$operation_file" "$signature_file"
+    return 1
+  fi
+
+  # signer avec la clé privée
+  if ! sign_operation "$operation_file" "$signature_file"; then
+    echo "Erreur: signature impossible." >&2
+    rm -rf -- "$operation_file" "$signature_file"
+    return 1
+  fi
+
+  # encodé cette signature en base64
+  if ! signature64=$(base64 < "$signature_file" | tr -d '\n' ); then
+    rm -rf -- "$operation_file" "$signature_file"
+    return 1
+  fi
+
+  # Nettoyer les fichiers temporaires
+  rm -f -- "$operation_file" "$signature_file"
+
+  local event
+  event="${payload}|${signature64}"
 
   if ! append_event "$event"; then
     echo "Erreur: impossible d'enregistrer le vote."
     return 1
   fi
 
-  echo "Vote créé. Identifiant : $vote_id"
-  echo
+  echo "Vote créé avec succès !"
+  echo "Identifiant : $vote_id"
+
+  if [[ -z "$display_name" ]]; then
+      echo "Auteur affiché : Anonyme"
+  else
+      echo "Auteur affiché : $display_name"
+  fi
 }
 
 catvote() {
@@ -143,18 +201,25 @@ catvote() {
   fi
 
   # on représente notre vote
-  local version type id created author name64 question64 mode expires options64
+  local version type id created author_id name64 display_name64 question64 mode expires options64 public_key64 signature64
 
-  IFS='|' read -r version type id created author name64 question64 mode expires options64 <<< "$event"
+  IFS='|' read -r version type id created author_id display_name64 name64 question64 mode expires options64 public_key64 signature64 <<< "$event"
 
-  local name question
+  local name question display_name
   name=$(decode_field "$name64") || return 1
   question=$(decode_field "$question64") || return 1
+  display_name=$(decode_field "$display_name64") || return 1
 
   echo
   echo "Identifiant: $id"
   echo "Vote accessible du $(date -d "@$created" '+%Y-%m-%d %H:%M') au $(date -d "@$expires" '+%Y-%m-%d %H:%M')"
-  echo "Auteur: $author"
+
+  if [[ -z "$display_name" ]]; then
+    echo "Auteur Anonyme"
+  else
+    echo "Auteur: $display_name"
+  fi
+
   echo "Nom du vote: $name"
 
   if [[ "$mode" == "multiple" ]]; then
@@ -168,7 +233,7 @@ catvote() {
   echo "Propositions: "
 
   local proposition
-  local compteur=0
+  local compteur=1
   while IFS= read -r proposition; do
     echo "Proposition $compteur: $proposition"
     ((compteur += 1))
