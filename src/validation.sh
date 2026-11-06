@@ -1,0 +1,257 @@
+#!/usr/bin/env bash
+
+verify_event() {
+    local event="$1"
+    local version type
+
+    IFS='|' read -r version type <<< "$event"
+
+    case "$type" in
+        CREATE)
+            verify_create_event "$event"
+            ;;
+        CLOSE)
+            verify_close_event "$event"
+            ;;
+        *)
+            echo "Erreur : type d'événement inconnu." >&2
+            return 1
+            ;;
+    esac
+}
+
+verify_create_event() {
+  local event="$1"
+
+  # Vérifier qu'un événement a été fourni
+  if [[ -z "$event" ]]; then
+      echo "Erreur : événement vide." >&2
+      return 1
+  fi
+
+  # Vérifier le nombre de champs
+  local separators="${event//[^|]/}"
+
+  if [[ ${#separators} -ne 12 ]]; then
+      echo "Erreur : format d'événement invalide." >&2
+      return 1
+  fi
+
+  # Extraire les champs de l'événement CREATE
+  local version type vote_id created_at author_id display_name64 name64 question64 mode expires options64 public_key64 signature64
+
+  IFS='|' read -r  version type vote_id created_at author_id display_name64 name64 question64 mode expires options64 public_key64 signature64 <<< "$event"
+
+  # Vérifier la version et le type
+  if [[ "$version" != "1" || "$type" != "CREATE" ]]; then
+      echo "Erreur : type d'événement non pris en charge." >&2
+      return 1
+  fi
+
+  # Vérifier les champs obligatoires
+  if [[ -z "$vote_id" || -z "$created_at" || -z "$author_id" || -z "$name64" || -z "$question64" || -z "$mode" || -z "$expires" || -z "$options64" || -z "$public_key64" || -z "$signature64" ]]; then
+      echo "Erreur : champs obligatoires manquants." >&2
+      return 1
+  fi
+
+  # Vérifier les champs numériques et le mode de vote
+  if [[ ! "$created_at" =~ ^[0-9]+$ || ! "$expires" =~ ^[0-9]+$ ]]; then
+      echo "Erreur : dates invalides." >&2
+      return 1
+  fi
+
+  if [[ "$mode" != "single" && "$mode" != "multiple" ]]; then
+      echo "Erreur : mode de vote invalide." >&2
+      return 1
+  fi
+
+  # Récupérer les données exactes ayant été signées
+  local payload="${event%|*}"
+
+  # Créer un répertoire temporaire privé
+  local temp_dir
+  temp_dir=$(mktemp -d) || {
+      echo "Erreur : création du dossier temporaire." >&2
+      return 1
+  }
+
+  local operation_file="$temp_dir/operation"
+  local signature_file="$temp_dir/signature"
+  local public_key_file="$temp_dir/public.pem"
+
+  # Écrire les données signées sans retour à la ligne
+  if ! printf '%s' "$payload" > "$operation_file"; then
+      echo "Erreur : écriture de l'opération." >&2
+      rm -rf -- "$temp_dir"
+      return 1
+  fi
+
+  # Décoder la signature directement dans un fichier binaire
+  if ! printf '%s' "$signature64" | base64 --decode > "$signature_file"; then
+      echo "Erreur : signature Base64 invalide." >&2
+      rm -rf -- "$temp_dir"
+      return 1
+  fi
+
+  # Décoder la clé publique directement dans un fichier
+  if ! printf '%s' "$public_key64" | base64 --decode > "$public_key_file"; then
+      echo "Erreur : clé publique Base64 invalide." >&2
+      rm -rf -- "$temp_dir"
+      return 1
+  fi
+
+  # Recalculer l'identifiant à partir de la clé publique
+  local hash_result calculated_id
+
+  if ! hash_result=$(sha256sum -- "$public_key_file"); then
+      echo "Erreur : calcul de l'identifiant impossible." >&2
+      rm -rf -- "$temp_dir"
+      return 1
+  fi
+
+  calculated_id="${hash_result%% *}"
+
+  # Vérifier que l'identifiant correspond à la clé publique
+  if [[ "$calculated_id" != "$author_id" ]]; then
+      echo "Erreur : identifiant et clé publique incohérents pour $vote_id." >&2
+      rm -rf -- "$temp_dir"
+      return 1
+  fi
+
+  # Vérifier la signature cryptographique de l'opération
+  if ! verify_operation "$operation_file"  "$signature_file" "$public_key_file"; then
+      echo "Erreur : signature invalide pour le vote $vote_id." >&2
+      rm -rf -- "$temp_dir"
+      return 1
+  fi
+
+  # Supprimer les fichiers temporaires
+  rm -rf -- "$temp_dir"
+
+  return 0
+}
+
+
+verify_close_event() {
+    local event="${1-}"
+
+    # Vérifier que l'événement existe
+    if [[ -z "$event" ]]; then
+        echo "Erreur : événement CLOSE vide." >&2
+        return 1
+    fi
+
+    # Vérifier le nombre de champs
+    local separators="${event//[^|]/}"
+
+    if [[ ${#separators} -ne 5 ]]; then
+        echo "Erreur : format CLOSE invalide." >&2
+        return 1
+    fi
+
+    # Extraire les champs
+    local version type vote_id closed_at author_idClose signature64
+
+    IFS='|' read -r version type vote_id closed_at author_idClose signature64 <<< "$event"
+
+    # Vérifier la version et le type
+    if [[ "$version" != "1" || "$type" != "CLOSE" ]]; then
+        echo "Erreur : type ou version invalide." >&2
+        return 1
+    fi
+
+    # Vérifier les champs obligatoires
+    if [[ -z "$vote_id" || -z "$closed_at" || -z "$author_idClose" || -z "$signature64" ]]; then
+        echo "Erreur : champs CLOSE manquants." >&2
+        return 1
+    fi
+
+    # Vérifier le format de la date
+    if [[ ! "$closed_at" =~ ^[0-9]+$ ]]; then
+        echo "Erreur : date de fermeture invalide." >&2
+        return 1
+    fi
+
+    # Retrouver l'événement CREATE
+    local create
+
+    if ! create=$(awk -F '|' -v id="$vote_id" '
+        $1 == "1" && $2 == "CREATE" && $3 == id {
+            print $0
+            found = 1
+            exit
+        }
+
+        END {
+            if (!found) {
+              exit 1
+            }
+        }
+    ' "$EVENTS_FILE"); then
+        echo "Erreur : CREATE introuvable pour $vote_id." >&2
+        return 1
+    fi
+
+    # Vérifier le CREATE
+    if ! verify_create_event "$create"; then
+        echo "Erreur : CREATE non authentique." >&2
+        return 1
+    fi
+
+    # Récupérer l'auteur et la clé publique du CREATE
+    local create_version create_type create_id created_at
+    local author_idCreate display_name64 name64 question64
+    local mode expires options64 public_key64 create_signature64
+
+    IFS='|' read -r create_version create_type create_id created_at author_idCreate display_name64 name64 question64 mode expires options64 public_key64 create_signature64 <<< "$create"
+
+    # Vérifier que CLOSE annonce le même auteur que CREATE
+    if [[ "$author_idClose" != "$author_idCreate" ]]; then
+        echo "Erreur : le CLOSE annonce un autre auteur." >&2
+        return 1
+    fi
+
+    # Préparer les fichiers temporaires
+    local payload="${event%|*}"
+    local temp_dir
+
+    temp_dir=$(mktemp -d) || return 1
+
+    local operation_file="$temp_dir/operation"
+    local signature_file="$temp_dir/signature"
+    local public_key_file="$temp_dir/public.pem"
+
+    # écrire exactement le contenu signé
+    if ! printf '%s' "$payload" > "$operation_file"; then
+        echo "Erreur : écriture du payload." >&2
+        rm -rf -- "$temp_dir"
+        return 1
+    fi
+
+    # Décoder la signature CLOSE
+    if ! printf '%s' "$signature64" | base64 --decode > "$signature_file"; then
+        echo "Erreur : signature Base64 invalide." >&2
+        rm -rf -- "$temp_dir"
+        return 1
+    fi
+
+    # Décoder la clé publique provenant du CREATE
+    if ! printf '%s' "$public_key64" |
+         base64 --decode > "$public_key_file"; then
+        echo "Erreur : clé publique Base64 invalide." >&2
+        rm -rf -- "$temp_dir"
+        return 1
+    fi
+
+    # 15. Vérifier la signature CLOSE avec la clé du CREATE
+    if ! verify_operation "$operation_file" "$signature_file" "$public_key_file"; then
+        echo "Erreur : signature CLOSE invalide pour $vote_id." >&2
+        rm -rf -- "$temp_dir"
+        return 1
+    fi
+
+    # 16. Nettoyage
+    rm -rf -- "$temp_dir"
+
+    return 0
+}
