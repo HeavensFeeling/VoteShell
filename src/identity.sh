@@ -32,14 +32,10 @@ init_identity() {
   # Sécurisation de la clé privée
   chmod 600 -- "$PRIVATE_KEY" || return 1
 
-  # Extraction de la clé publique
-  if ! [[ -f "$PUBLIC_KEY" ]]; then
-    if ! openssl pkey -in "$PRIVATE_KEY" -pubout -out "$PUBLIC_KEY"; then
-      echo "Erreur : Impossible de dériver la clé publique à partir de la clé privée." >&2
+  # Extraire la clé publique à partir de la clé privée pour garantir que les deux correspondent (utile si la clé privé change)
+  if ! openssl pkey -in "$PRIVATE_KEY" -pubout -out "$PUBLIC_KEY"; then
+      echo "Erreur : extraction de la clé publique impossible." >&2
       return 1
-    fi
-  else
-    echo "Info: Clé publique déjà créée."
   fi
 
   # Clé publique en lecture seule pour les autres
@@ -105,7 +101,7 @@ verify_operation() {
     return 1
   fi
 
-  if ! openssl pkeyutl -verify -rawin -pubin -inkey "$public_key_file" -in "$operation_file" -sigfile "$signature_file"; then
+  if ! openssl pkeyutl -verify -rawin -pubin -inkey "$public_key_file" -in "$operation_file" -sigfile "$signature_file" &>/dev/null; then
     echo "Erreur : la vérification de la signature a échoué." >&2
     return 1
   fi
