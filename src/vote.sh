@@ -103,6 +103,8 @@ newvote() {
       ;;
     *)
       echo "Erreur: répondez par oui ou non (o/n)."
+      return 1
+      ;;
   esac
 
   local vote_id
@@ -169,6 +171,120 @@ newvote() {
   fi
 }
 
+close_vote() {
+  local vote_id="$1"
+
+  if [[ -z "$vote_id" ]]; then
+      echo "Erreur : usage closevote <idVote>" >&2
+      return 1
+  fi
+
+  local resultat
+  if ! resultat=$(get_vote_status "$vote_id"); then
+      echo "Erreur : impossible de récupérer l'état du vote." >&2
+      return 1
+  fi
+
+  if [[ "$resultat" != "OPEN" ]]; then
+      echo "Erreur : le vote n'est pas ouvert (état : $resultat)." >&2
+      return 1
+  fi
+
+  if ! create=$(awk -F '|' -v id="$vote_id" '
+    BEGIN {
+      trouve = 0
+    }
+
+    $3 == id && $2 == "CREATE" {
+      print $0
+      trouve = 1
+      exit 0
+    }
+
+    END {
+      if (trouve == 0) {
+        exit 1
+      }
+    }
+  ' "$EVENTS_FILE"); then
+    echo "Erreur: vote introuvable." >&2
+    return 1
+  fi
+
+  # vérifier que l'événement create associé est valide
+  if ! verify_create_event "$create"; then
+    echo "Erreur : CREATE invalide." >&2
+    return 1
+  fi
+
+  local version type create_vote_id created_at author_id display_name64 name64 question64 mode expires options64 public_key64 signature64
+  IFS='|' read -r version type create_vote_id created_at author_id display_name64 name64 question64 mode expires options64 public_key64 signature64 <<< "$create"
+
+  if [[ "$USER_ID" != "$author_id" ]]; then
+    echo "Erreur: vous ne pouvez pas fermer le vote d'une autre personne." >&2
+    return 1
+  fi
+
+  local closed_at
+  closed_at=$(date +%s)
+
+  if (( closed_at >= expires )); then
+      echo "Erreur: le vote est déjà expiré." >&2
+      return 1
+  fi
+
+  local payload
+  printf -v payload '%s|%s|%s|%s|%s' "1" "CLOSE" "$vote_id" "$closed_at" "$USER_ID"
+
+  # SIGNER LE PAYLOAD
+  local operation_file signature_file signature64
+  # fichiers temporaires
+  operation_file=$(mktemp) || return 1
+  signature_file=$(mktemp) || {
+    rm -rf -- "$operation_file"
+    return 1
+  }
+
+  # enregistrer les données a signer
+  if ! printf '%s' "$payload" > "$operation_file"; then
+    rm -rf -- "$operation_file" "$signature_file"
+    return 1
+  fi
+
+  # signer avec la clé privée
+  if ! sign_operation "$operation_file" "$signature_file"; then
+    echo "Erreur: signature impossible." >&2
+    rm -rf -- "$operation_file" "$signature_file"
+    return 1
+  fi
+
+  # encodé cette signature en base64
+  if ! signature64=$(base64 < "$signature_file" | tr -d '\n' ); then
+    rm -rf -- "$operation_file" "$signature_file"
+    return 1
+  fi
+
+  # Nettoyer les fichiers temporaires
+  rm -f -- "$operation_file" "$signature_file"
+
+  local close_event
+  close_event="${payload}|${signature64}"
+
+  # Vérifier l'événement CLOSE que l'on vient de signer
+  if ! verify_close_event "$close_event"; then
+      echo "Erreur : l'événement CLOSE généré est invalide." >&2
+      return 1
+  fi
+
+  if ! append_event "$close_event"; then
+    echo "Erreur: impossible de fermer le vote." >&2
+    return 1
+  fi
+
+  echo "Vote fermé avec succès !"
+  echo "Identifiant : $vote_id"
+}
+
 catvote() {
   local vote_id="$1"
   local event
@@ -201,9 +317,9 @@ catvote() {
   fi
 
   # on représente notre vote
-  local version type id created author_id name64 display_name64 question64 mode expires options64 public_key64 signature64
+  local version type vote_id created_at author_id display_name64 name64 question64 mode expires options64 public_key64 signature64
 
-  IFS='|' read -r version type id created author_id display_name64 name64 question64 mode expires options64 public_key64 signature64 <<< "$event"
+  IFS='|' read -r version type vote_id created_at author_id display_name64 name64 question64 mode expires options64 public_key64 signature64 <<< "$event"
 
   local name question display_name
   name=$(decode_field "$name64") || return 1
@@ -211,8 +327,8 @@ catvote() {
   display_name=$(decode_field "$display_name64") || return 1
 
   echo
-  echo "Identifiant: $id"
-  echo "Vote accessible du $(date -d "@$created" '+%Y-%m-%d %H:%M') au $(date -d "@$expires" '+%Y-%m-%d %H:%M')"
+  echo "Identifiant: $vote_id"
+  echo "Vote accessible du $(date -d "@$created_at" '+%Y-%m-%d %H:%M') au $(date -d "@$expires" '+%Y-%m-%d %H:%M')"
 
   if [[ -z "$display_name" ]]; then
     echo "Auteur Anonyme"

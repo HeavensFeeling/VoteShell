@@ -10,6 +10,7 @@ source "$PROJECT_DIR/src/identity.sh"
 # Logique métier
 source "$PROJECT_DIR/src/state.sh"
 source "$PROJECT_DIR/src/vote.sh"
+source "$PROJECT_DIR/src/validation.sh"
 
 # Commandes et interface
 source "$PROJECT_DIR/src/commands.sh"
@@ -32,17 +33,16 @@ while true; do
             break
             ;;
 
-        testevent)
-          append_event "TEST|$(date +%s)|$(whoami)"
-          printf "%s\n" "Evenement enrgistré"
-          ;;
-
         whoami)
           cmd_whoami
           ;;
 
         newvote)
           newvote
+          ;;
+
+        closevote)
+          close_vote "$args"
           ;;
 
         catvote)
