@@ -88,7 +88,7 @@ newvote() {
       break
     fi
 
-    options+=("$answer")
+  options+=("$answer")
   done
 
   #identité
@@ -191,24 +191,24 @@ close_vote() {
   fi
 
   if ! create=$(awk -F '|' -v id="$vote_id" '
-    BEGIN {
-      trouve = 0
-    }
+  BEGIN {
+    trouve = 0
+  }
 
-    $3 == id && $2 == "CREATE" {
-      print $0
-      trouve = 1
-      exit 0
-    }
+  $3 == id && $2 == "CREATE" {
+    print $0
+    trouve = 1
+    exit 0
+  }
 
-    END {
-      if (trouve == 0) {
-        exit 1
-      }
+  END {
+    if (trouve == 0) {
+      exit 1
     }
+  }
   ' "$EVENTS_FILE"); then
-    echo "Erreur: vote introuvable." >&2
-    return 1
+  echo "Erreur: vote introuvable." >&2
+  return 1
   fi
 
   # vérifier que l'événement create associé est valide
@@ -356,4 +356,131 @@ catvote() {
   done < <(decode_field "$options64")
 
   echo
+}
+
+# exemple d'utilisation : repvote "vote42" 1 3
+repvote() {
+    if (( $# < 2 )); then
+        echo "Erreur: paramètres manquants. Usage : repvote <voteId> <choix>" >&2
+        return 1
+    fi
+
+    local vote_id="$1"
+
+    # Mettre les réponses choisies dans un tableau
+    shift 1
+    local -a choices=("$@")
+
+    # Vérifier que le vote est OPEN
+    local status
+
+    if ! status=$(get_vote_status "$vote_id"); then
+        echo "Erreur : impossible de récupérer l'état du vote." >&2
+        return 1
+    fi
+
+    if [[ "$status" != "OPEN" ]]; then
+        echo "Erreur : le vote n'est pas ouvert ($status)." >&2
+        return 1
+    fi
+
+    # Vérifier que USER_ID n'a pas déjà répondu
+    has_user_replied "$vote_id" "$USER_ID"
+    local replied_status=$?
+    if (( replied_status == 0 )); then
+        echo "Erreur: l'utilisateur a déjà répondu à ce vote, utilisez l'option '-m' pour modifier votre réponse." >&2
+        return 1
+    elif (( replied_status == 2 )); then
+        return 1
+    fi
+
+    # Retrouver CREATE avec AWK
+    local create
+    if ! create=$(awk -F '|' -v id="$vote_id" '
+        $1 == "1" && $3 == id && $2 == "CREATE" {
+            trouve = 1
+            print $0
+            exit 0
+        }
+        END {
+            if (!trouve) exit 1
+        }
+    ' "$EVENTS_FILE"); then
+        echo "Erreur: vote introuvable." >&2
+        return 1
+    fi
+
+    # Vérifier CREATE avec verify_create_event
+    if ! verify_create_event "$create"; then
+        return 1
+    fi
+
+    # Extraire mode et options64
+    local version type create_vote_id created_at author_id display_name64 name64 question64 mode expires options64 public_key64 signature64
+    IFS='|' read -r version type create_vote_id created_at author_id display_name64 name64 question64 mode expires options64 public_key64 signature64 <<< "$create"
+
+    # Décoder les options et les ranger dans un tableau options
+    local -a options
+    mapfile -t options < <(decode_field "$options64")
+    local nbOptions="${#options[@]}"
+
+    # Vérifier que les options choisies sont cohérentes
+    if ! validate_choices "$mode" "$nbOptions" "${choices[@]}"; then
+        return 1
+    fi
+
+    local choicesReply
+    for choice in "${choices[@]}"; do
+      choicesReply+="${choice},"
+    done
+
+    choicesReply="${choicesReply%,}"
+    local public_key64
+    public_key64=$(base64 < "$PUBLIC_KEY" | tr -d '\n' ) || return 1
+
+    local timestamp=$(date +%s)
+
+    local payload
+    printf -v payload '%s|%s|%s|%s|%s|%s|%s' "1" "REPLY" "$vote_id" "$timestamp" "$USER_ID" "$choicesReply" "$public_key64"
+
+    # SIGNER LE PAYLOAD
+    local operation_file signature_file signature64
+    # fichiers temporaires
+    operation_file=$(mktemp) || return 1
+    signature_file=$(mktemp) || {
+      rm -rf -- "$operation_file"
+      return 1
+    }
+
+    # enregistrer les données a signer
+    if ! printf '%s' "$payload" > "$operation_file"; then
+      rm -rf -- "$operation_file" "$signature_file"
+      return 1
+    fi
+
+    # signer avec la clé privée
+    if ! sign_operation "$operation_file" "$signature_file"; then
+      echo "Erreur: signature impossible." >&2
+      rm -rf -- "$operation_file" "$signature_file"
+      return 1
+    fi
+
+    # encodé cette signature en base64
+    if ! signature64=$(base64 < "$signature_file" | tr -d '\n' ); then
+      rm -rf -- "$operation_file" "$signature_file"
+      return 1
+    fi
+
+    # Nettoyer les fichiers temporaires
+    rm -f -- "$operation_file" "$signature_file"
+
+    # finir la construction de l'événement REPLY
+    local event="${payload}|${signature64}"
+
+    if ! append_event "$event"; then
+        echo "Erreur: impossible d'enregistrer le vote."
+        return 1
+    fi
+
+    echo "Reponse crée avec succès !"
 }

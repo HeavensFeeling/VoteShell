@@ -49,6 +49,11 @@ while true; do
           catvote "$args"
           ;;
 
+        repvote)
+          read -r -a reply_args <<< "$args"
+          repvote "${reply_args[@]}"
+          ;;
+
         "")
           continue
           ;;
