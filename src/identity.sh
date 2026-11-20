@@ -68,6 +68,11 @@ sign_operation() {
     return 1
   fi
 
+  if [[ -z "$USER_ID" || ! -f "$PUBLIC_KEY" ]]; then
+      echo "Erreur : identité non initialisée." >&2
+      return 1
+  fi
+
   if ! openssl pkeyutl -sign -rawin -inkey "$PRIVATE_KEY" -in "$operation_file" -out "$signature_file"; then
     echo "Erreur : échec lors de la signature de l'opération." >&2
     return 1
