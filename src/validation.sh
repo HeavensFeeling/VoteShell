@@ -13,6 +13,9 @@ verify_event() {
         CLOSE)
             verify_close_event "$event"
             ;;
+        REPLY)
+            verify_reply_event "$event"
+            ;;
         *)
             echo "Erreur : type d'événement inconnu." >&2
             return 1
@@ -57,6 +60,12 @@ verify_create_event() {
   # Vérifier les champs numériques et le mode de vote
   if [[ ! "$created_at" =~ ^[0-9]+$ || ! "$expires" =~ ^[0-9]+$ ]]; then
       echo "Erreur : dates invalides." >&2
+      return 1
+  fi
+
+  # Cohérence temporelle intrinsèque
+  if (( expires <= created_at )); then
+      echo "Erreur : la date d'expiration doit être postérieure à la création." >&2
       return 1
   fi
 
@@ -211,6 +220,12 @@ verify_close_event() {
         return 1
     fi
 
+    # Vérifier que la fermeture a eu lieu pendant la durée de vie du vote
+    if (( closed_at < created_at || closed_at >= expires )); then
+        echo "Erreur : date de fermeture incohérente avec la durée du vote." >&2
+        return 1
+    fi
+
     # Préparer les fichiers temporaires
     local payload="${event%|*}"
     local temp_dir
@@ -243,14 +258,163 @@ verify_close_event() {
         return 1
     fi
 
-    # 15. Vérifier la signature CLOSE avec la clé du CREATE
+    # Vérifier la signature CLOSE avec la clé du CREATE
     if ! verify_operation "$operation_file" "$signature_file" "$public_key_file"; then
         echo "Erreur : signature CLOSE invalide pour $vote_id." >&2
         rm -rf -- "$temp_dir"
         return 1
     fi
 
-    # 16. Nettoyage
+    # Nettoyage
+    rm -rf -- "$temp_dir"
+
+    return 0
+}
+
+verify_reply_event() {
+    local event="$1"
+
+    # Vérifier qu'un événement a été fourni
+    if [[ -z "$event" ]]; then
+        echo "Erreur : événement vide." >&2
+        return 1
+    fi
+
+    # Vérifier le nombre de champs
+    local separators="${event//[^|]/}"
+
+    if [[ ${#separators} -ne 7 ]]; then
+        echo "Erreur : format d'événement invalide." >&2
+        return 1
+    fi
+
+    local version type vote_id created_at voter_id choices public_key64 signature64
+    IFS='|' read -r version type vote_id created_at voter_id choices public_key64 signature64 <<< "$event"
+
+    # Vérifier la version et le type
+    if [[ "$version" != "1" || "$type" != "REPLY" ]]; then
+        echo "Erreur : type d'événement non pris en charge." >&2
+        return 1
+    fi
+
+    # Vérifier les champs obligatoires
+    if [[ -z "$vote_id" || -z "$created_at" || -z "$voter_id" || -z "$choices" || -z "$public_key64" || -z "$signature64" ]]; then
+        echo "Erreur : champs obligatoires manquants." >&2
+        return 1
+    fi
+
+    # Vérifier les champs numériques et le mode de vote
+    if [[ ! "$created_at" =~ ^[0-9]+$ ]]; then
+        echo "Erreur : date invalide." >&2
+        return 1
+    fi
+
+    # Retrouver l'événement CREATE
+    local create
+
+    if ! create=$(awk -F '|' -v id="$vote_id" '
+        $1 == "1" && $2 == "CREATE" && $3 == id {
+            print $0
+            found = 1
+            exit
+        }
+
+        END {
+            if (!found) {
+              exit 1
+            }
+        }
+    ' "$EVENTS_FILE"); then
+        echo "Erreur : CREATE introuvable pour $vote_id." >&2
+        return 1
+    fi
+
+    # Vérifier le CREATE
+    if ! verify_create_event "$create"; then
+        echo "Erreur : CREATE non authentique." >&2
+        return 1
+    fi
+
+    # Extraire mode et options64
+    local create_version create_type create_id create_created_at
+    local author_idCreate display_name64 name64 question64
+    local mode expires options64 create_public_key64 create_signature64
+
+    IFS='|' read -r create_version create_type create_id create_created_at author_idCreate display_name64 name64 question64 mode expires options64 create_public_key64 create_signature64 <<< "$create"
+
+    # Décoder les options et les ranger dans un tableau options
+    local -a options
+    mapfile -t options < <(decode_field "$options64")
+    local nbOptions="${#options[@]}"
+
+    if [[ ! "$choices" =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]]; then
+        echo "Erreur : format des choix invalide." >&2
+        return 1
+    fi
+
+    local -a choicesTableau=()
+    IFS=',' read -r -a choicesTableau <<< "$choices"
+
+    # Vérifier que les options choisies sont cohérentes
+    if ! validate_choices "$mode" "$nbOptions" "${choicesTableau[@]}"; then
+        return 1
+    fi
+
+    # Préparer les fichiers temporaires
+    local payload="${event%|*}"
+    local temp_dir
+
+    temp_dir=$(mktemp -d) || return 1
+
+    local operation_file="$temp_dir/operation"
+    local signature_file="$temp_dir/signature"
+    local public_key_file="$temp_dir/public.pem"
+
+    # écrire exactement le contenu signé
+    if ! printf '%s' "$payload" > "$operation_file"; then
+        echo "Erreur : écriture du payload." >&2
+        rm -rf -- "$temp_dir"
+        return 1
+    fi
+
+    # Décoder la signature REPLY
+    if ! printf '%s' "$signature64" | base64 --decode > "$signature_file"; then
+        echo "Erreur : signature Base64 invalide." >&2
+        rm -rf -- "$temp_dir"
+        return 1
+    fi
+
+    # Décoder la clé publique du votant
+    if ! printf '%s' "$public_key64" | base64 --decode > "$public_key_file"; then
+        echo "Erreur : clé publique Base64 invalide." >&2
+        rm -rf -- "$temp_dir"
+        return 1
+    fi
+
+    # recalculer l'identifiant a partir de la clé publique
+    local hash_result calculated_id
+    if ! hash_result=$(sha256sum -- "$public_key_file"); then
+        echo "Erreur : calcul de l'identifiant impossible." >&2
+        rm -rf -- "$temp_dir"
+        return 1
+    fi
+
+    calculated_id="${hash_result%% *}"
+
+    if [[ "$calculated_id" != "$voter_id" ]]; then
+        echo "Erreur : identifiant et clé publique incohérents pour $vote_id." >&2
+        rm -rf -- "$temp_dir"
+        return 1
+    fi
+
+    # Vérifier la signature REPLY avec la clé publique du votant
+    if ! verify_operation "$operation_file" "$signature_file" "$public_key_file"; then
+        echo "Erreur : signature REPLY invalide pour $vote_id." >&2
+        rm -rf -- "$temp_dir"
+        return 1
+    fi
+
+    # Nettoyage
     rm -rf -- "$temp_dir"
 
     return 0
