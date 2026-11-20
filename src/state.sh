@@ -1,56 +1,169 @@
 get_vote_status() {
-  local vote_id="$1"
-  local result expires etat date_act
+    # Seul l'identifiant du vote est nécessaire.
+    if (( $# < 1 )); then
+        echo "Erreur : paramètres manquants." >&2
+        return 1
+    fi
 
-  if [[ -z "$vote_id" ]]; then
-    echo "Erreur: vote introuvable" >&2
-    return 1
-  fi
+    local vote_id="$1"
+    local result expires etat date_act
 
-  # 1. Extraction de la date d'expiration et du statut de fermeture
-  if ! result=$(awk -F '|' -v id="$vote_id" '
-    BEGIN {
-      trouve = 0
-      ferme = 0
-      expires = ""
-    }
+    if [[ -z "$vote_id" ]]; then
+      echo "Erreur: vote introuvable" >&2
+      return 1
+    fi
 
-    $1 == "1" && $3 == id {
-      if ($2 == "CREATE") {
-        trouve = 1
-        expires = $10
-      } else if ($2 == "CLOSE") {
-        ferme = 1
+    # 1. Extraction de la date d'expiration et du statut de fermeture
+    if ! result=$(awk -F '|' -v id="$vote_id" '
+      BEGIN {
+        trouve = 0
+        ferme = 0
+        expires = ""
       }
-    }
 
-    END {
-      if (trouve == 0) {
-        exit 1
+      $1 == "1" && $3 == id {
+        if ($2 == "CREATE") {
+          trouve = 1
+          expires = $10
+        } else if ($2 == "CLOSE") {
+          ferme = 1
+        }
       }
-      if (ferme == 1) {
-        print expires, "Ferme"
-      } else {
-        print expires, "Ouvert"
+
+      END {
+        if (trouve == 0) {
+          exit 1
+        }
+        if (ferme == 1) {
+          print expires, "Ferme"
+        } else {
+          print expires, "Ouvert"
+        }
       }
-    }
-  ' "$EVENTS_FILE"); then
-    echo "Erreur: vote introuvable" >&2
-    return 1
-  fi
+    ' "$EVENTS_FILE"); then
+      echo "Erreur: vote introuvable" >&2
+      return 1
+    fi
 
-  # 2. Lecture du résultat
-  read -r expires etat <<< "$result"
+    # 2. Lecture du résultat
+    read -r expires etat <<< "$result"
 
-  # 3. Vérification de l'état
-  date_act=$(date +%s)
+    # 3. Vérification de l'état
+    date_act=$(date +%s)
 
-  if [[ "$etat" == "Ferme" ]]; then
-      echo "CLOSED"
-  elif (( date_act >= expires )); then
-      echo "EXPIRED"
-  else
-      echo "OPEN"
-  fi
-
+    if [[ "$etat" == "Ferme" ]]; then
+        echo "CLOSED"
+    elif (( date_act >= expires )); then
+        echo "EXPIRED"
+    else
+        echo "OPEN"
+    fi
 }
+
+has_user_replied() {
+   # Vérifier la présence des deux premiers paramètres
+    if (( $# < 2 )); then
+        echo "Erreur : paramètres manquants." >&2
+        return 1
+    fi
+
+    local vote_id="$1"
+    local user_id="$2"
+
+    if [[ -z "$vote_id" || -z "$user_id" ]]; then
+        echo "Erreur : arguments manquants." >&2
+        return 2
+    fi
+
+    awk -F '|' -v vote_id="$vote_id" -v user_id="$user_id" '
+      $1 == "1" && $2 == "REPLY" &&
+      $3 == vote_id && $5 == user_id {
+          trouve = 1
+          exit 0
+      }
+
+      END {
+          if (!trouve) {
+              exit 1
+          }
+      }
+    ' "$EVENTS_FILE"
+}
+
+
+
+validate_choices() {
+    # Vérifier la présence des deux premiers paramètres
+    if (( $# < 2 )); then
+        echo "Erreur : paramètres manquants." >&2
+        return 1
+    fi
+
+    local mode="$1"
+    local nombre_options="$2"
+
+    shift 2
+
+    local -a choices=("$@")
+
+    # Vérifier le mode de vote
+    if [[ "$mode" != "single" && "$mode" != "multiple" ]]; then
+        echo "Erreur : mode de réponse non pris en charge." >&2
+        return 1
+    fi
+
+    # Vérifier que le nombre d'options est un entier positif
+    if [[ ! "$nombre_options" =~ ^[1-9][0-9]*$ ]]; then
+        echo "Erreur : nombre d'options invalide." >&2
+        return 1
+    fi
+
+    # Vérifier qu'au moins une proposition a été sélectionnée
+    if (( ${#choices[@]} == 0 )); then
+        echo "Erreur : vous devez sélectionner au moins une proposition." >&2
+        return 1
+    fi
+
+    # En mode single, une seule proposition est autorisée
+    if [[ "$mode" == "single" ]] && (( ${#choices[@]} != 1 )); then
+        echo "Erreur : une seule proposition est autorisée." >&2
+        return 1
+    fi
+
+    # Tableau associatif pour détecter les doublons
+    local -A deja_vus=()
+    local choice
+
+    for choice in "${choices[@]}"; do
+
+        # Vérifier que le choix est un entier positif
+        if [[ ! "$choice" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Erreur : '$choice' n'est pas un numéro valide." >&2
+            return 1
+        fi
+
+        # Comparer les valeurs en évitant les débordements
+        if (( ${#choice} > ${#nombre_options} )); then
+            echo "Erreur : la proposition $choice n'existe pas." >&2
+            return 1
+        fi
+
+        # Si même nombre de chiffre on compare l'ordre alphabétique
+        if (( ${#choice} == ${#nombre_options} )) && [[ "$choice" > "$nombre_options" ]]; then
+            echo "Erreur : la proposition $choice n'existe pas." >&2
+            return 1
+        fi
+
+        # Vérifier si le choix a déjà été sélectionné
+        if [[ -v deja_vus[$choice] ]]; then
+            echo "Erreur : proposition $choice sélectionnée plusieurs fois." >&2
+            return 1
+        fi
+
+        # Mémoriser le choix
+        deja_vus["$choice"]=1
+    done
+
+    return 0
+}
+
