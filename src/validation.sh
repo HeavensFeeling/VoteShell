@@ -13,7 +13,7 @@ verify_event() {
         CLOSE)
             verify_close_event "$event"
             ;;
-        REPLY)
+        REPLY | UPDATE_REPLY)
             verify_reply_event "$event"
             ;;
         *)
@@ -142,7 +142,7 @@ verify_create_event() {
 
 
 verify_close_event() {
-    local event="${1}"
+    local event="$1"
 
     # Vérifier que l'événement existe
     if [[ -z "$event" ]]; then
@@ -292,7 +292,7 @@ verify_reply_event() {
     IFS='|' read -r version type vote_id created_at voter_id choices public_key64 signature64 <<< "$event"
 
     # Vérifier la version et le type
-    if [[ "$version" != "1" || "$type" != "REPLY" ]]; then
+    if [[ "$version" != "1" || ("$type" != "REPLY" && "$type" != "UPDATE_REPLY") ]]; then
         echo "Erreur : type d'événement non pris en charge." >&2
         return 1
     fi
@@ -409,7 +409,7 @@ verify_reply_event() {
 
     # Vérifier la signature REPLY avec la clé publique du votant
     if ! verify_operation "$operation_file" "$signature_file" "$public_key_file"; then
-        echo "Erreur : signature REPLY invalide pour $vote_id." >&2
+        echo "Erreur : signature $type invalide pour $vote_id." >&2
         rm -rf -- "$temp_dir"
         return 1
     fi

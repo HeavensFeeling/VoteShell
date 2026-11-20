@@ -185,8 +185,8 @@ newvote() {
     return 1
   fi
 
-  echo "Vote créé avec succès !"
-  echo "Identifiant : $vote_id"
+      echo "Création accepté pour le vote :"
+      echo "$vote_id ."
 
   if [[ -z "$display_name" ]]; then
       echo "Auteur affiché : Anonyme"
@@ -253,8 +253,8 @@ close_vote() {
       return 1
   fi
 
-  echo "Vote fermé avec succès !"
-  echo "Identifiant : $vote_id"
+  echo "Fermeture accepté pour le vote :"
+  echo "$vote_id ."
 }
 
 catvote() {
@@ -337,8 +337,14 @@ catvote() {
 
 # exemple d'utilisation : repvote "vote42" 1 3
 repvote() {
+    local modify=0
+    if [[ "${1-}" == "-m" ]]; then
+        modify=1
+        shift 1
+    fi
+
     if (( $# < 2 )); then
-        echo "Erreur: paramètres manquants. Usage : repvote <voteId> <choix>" >&2
+        echo "Erreur: paramètres manquants. Usage : repvote [-m] <voteId> <choix>" >&2
         return 1
     fi
 
@@ -359,8 +365,15 @@ repvote() {
 
     local timestamp=$(date +%s)
 
+    local event_type
+    if (( modify )); then
+      event_type="UPDATE_REPLY"
+    else
+      event_type="REPLY"
+    fi
+
     local payload
-    printf -v payload '%s|%s|%s|%s|%s|%s|%s' "1" "REPLY" "$vote_id" "$timestamp" "$USER_ID" "$choicesReply" "$public_key64"
+    printf -v payload '%s|%s|%s|%s|%s|%s|%s' "1" "$event_type" "$vote_id" "$timestamp" "$USER_ID" "$choicesReply" "$public_key64"
 
     # SIGNER LE PAYLOAD
     local operation_file signature_file signature64
@@ -401,5 +414,11 @@ repvote() {
         return 1
     fi
 
-    echo "Reponse crée avec succès !"
+    if ((modify)); then
+        echo "Modification de réponse acceptée pour le vote :"
+        echo "$vote_id"
+    else
+        echo "Réponse acceptée pour le vote :"
+        echo "$vote_id"
+    fi
 }

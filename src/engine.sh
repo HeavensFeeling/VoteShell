@@ -42,7 +42,7 @@ accept_event() {
         CLOSE)
             accept_close_event "$event"
             ;;
-        REPLY)
+        REPLY | UPDATE_REPLY)
             accept_reply_event "$event"
             ;;
         *)
@@ -158,9 +158,17 @@ accept_reply_event() {
     has_user_replied "$vote_id" "$voter_id"
     local replied_status=$?
     if (( replied_status == 0 )); then
-        echo "Erreur : vous avez déjà voté, vous pouvez modifier votre vote avec l'option -m." >&2
-        return 1
-    elif (( replied_status != 1 )); then
+        if [[ "$type" == "REPLY" ]]; then
+            echo "Erreur : vous avez déjà voté, vous pouvez modifier votre vote avec l'option -m." >&2
+            return 1
+        fi
+    elif (( replied_status == 1 )); then
+        if [[ "$type" == "UPDATE_REPLY" ]]; then
+            echo "Erreur : vous n'avez pas encore voté, impossible de modifier votre réponse." >&2
+            return 1
+        fi
+    else
+        echo "Erreur : impossible de lire le fichier events.log ." >&2
         return 1
     fi
 
