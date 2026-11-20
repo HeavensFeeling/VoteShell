@@ -4,7 +4,7 @@ verify_event() {
     local event="$1"
     local version type
 
-    IFS='|' read -r version type <<< "$event"
+    IFS='|' read -r version type _ <<< "$event"
 
     case "$type" in
         CREATE)
@@ -142,7 +142,7 @@ verify_create_event() {
 
 
 verify_close_event() {
-    local event="${1-}"
+    local event="${1}"
 
     # Vérifier que l'événement existe
     if [[ -z "$event" ]]; then

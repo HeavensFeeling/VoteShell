@@ -11,6 +11,7 @@ source "$PROJECT_DIR/src/identity.sh"
 source "$PROJECT_DIR/src/state.sh"
 source "$PROJECT_DIR/src/vote.sh"
 source "$PROJECT_DIR/src/validation.sh"
+source "$PROJECT_DIR/src/engine.sh"
 
 # Commandes et interface
 source "$PROJECT_DIR/src/commands.sh"

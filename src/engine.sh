@@ -15,7 +15,7 @@ accept_event() {
 
     # Extraire la version et le type de l'événement
     local version type
-    IFS="|" read -r version type <<< "$event"
+    IFS="|" read -r version type _ <<< "$event"
 
     # Ouvrir un descripteur de fichier dédié et acquérir un verrou exclusif
     # pour empêcher tout accès concurrent au journal pendant la validation et l'écriture
@@ -86,7 +86,6 @@ accept_create_event() {
     IFS='|' read -r  version type vote_id created_at author_id display_name64 name64 question64 mode expires options64 public_key64 signature64 <<< "$event"
 
     # Vérifier si un create avec le même ID n'existerai pas déjà
-    local create
     if awk -F '|' -v id="$vote_id" '
         $1 == "1" && $3 == id && $2 == "CREATE" {
             trouve = 1
