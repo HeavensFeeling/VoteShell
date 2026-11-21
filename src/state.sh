@@ -1,6 +1,6 @@
 get_vote_status() {
     # Seul l'identifiant du vote est nécessaire.
-    if (( $# < 1 )); then
+    if (( $# != 1 )); then
         echo "Erreur : paramètres manquants." >&2
         return 1
     fi
@@ -62,7 +62,7 @@ get_vote_status() {
 
 has_user_replied() {
    # Vérifier la présence des deux premiers paramètres
-    if (( $# < 2 )); then
+    if (( $# != 2 )); then
         echo "Erreur : paramètres manquants." >&2
         return 1
     fi
@@ -167,3 +167,88 @@ validate_choices() {
     return 0
 }
 
+get_user_active_reply() {
+    # Vérifier la présence des deux premiers paramètres
+    if (( $# != 2 )); then
+        echo "Erreur : paramètres manquants." >&2
+        return 1
+    fi
+
+    local vote_id="$1"
+    local user_id="$2"
+
+    if [[ -z "$vote_id" || -z "$user_id" ]]; then
+        echo "Erreur : arguments manquants." >&2
+        return 1
+    fi
+
+    # on vérifie que le journal existe et est lisible
+    if [[ ! -f "$EVENTS_FILE" || ! -r "$EVENTS_FILE" ]]; then
+        echo "Erreur : journal inaccessible." >&2
+        return 2
+    fi
+
+    # Parcourir tout le journal pour conserver la dernière réponse de l'utilisateur
+    local result
+    if ! result=$(awk -F '|' -v vote_id="$vote_id" -v user_id="$user_id" '
+        $1 == "1" && $3 == vote_id && $5 == user_id && ($2 == "REPLY" || $2 == "UPDATE_REPLY") {
+            trouve = 1
+            resultat = $6
+        }
+
+        END {
+            if (!trouve) {
+                exit 1
+            }
+            print resultat
+        }
+    ' "$EVENTS_FILE"); then
+        echo "Erreur : réponse introuvable." >&2
+        return 1
+    fi
+
+    echo "$result"
+    return 0
+}
+
+
+get_vote_active_replies() {
+    # vérifier que le vote a bien été fournit
+    if (( $# != 1 )); then
+        echo "Erreur: paramètres manquants." >&2
+        return 1
+    fi
+
+    local vote_id="$1"
+
+    if [[ -z "$vote_id" ]]; then
+        echo "Erreur: argument manquant." >&2
+        return 1
+    fi
+
+    # on vérifie que le journal existe et est lisible
+    if [[ ! -f "$EVENTS_FILE" || ! -r "$EVENTS_FILE" ]]; then
+        echo "Erreur : journal inaccessible." >&2
+        return 2
+    fi
+
+    local result
+    if ! result=$(awk -F '|' -v vote_id="$vote_id" '
+      $1 == "1" && $3 == vote_id && ($2 == "REPLY" || $2 == "UPDATE_REPLY") {
+          reponses[$5] = $6
+      }
+
+      END {
+          for (user in reponses) {
+              print user "|" reponses[user]
+          }
+      }
+    ' "$EVENTS_FILE"); then
+        echo "Erreur technique lors du dépouillement du vote." >&2
+        return 1
+    fi
+
+    printf '%s\n' "$result"
+
+    return 0
+}

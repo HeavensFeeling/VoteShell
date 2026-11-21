@@ -293,6 +293,8 @@ catvote() {
     return 1
   fi
 
+  # on ne vérifie pas le CREATE, a ce stade la events.log est considéré fiable
+
   # on représente notre vote
   local version type vote_id created_at author_id display_name64 name64 question64 mode expires options64 public_key64 signature64
 
@@ -421,4 +423,102 @@ repvote() {
         echo "Réponse acceptée pour le vote :"
         echo "$vote_id"
     fi
+}
+
+resultvote() {
+    if (( $# != 1 )); then
+        echo "Erreur : paramètres manquants. Usage : resultvote <voteId>" >&2
+        return 1
+    fi
+
+    local vote_id="$1"
+
+    if [[ -z "$vote_id" ]]; then
+        echo "Erreur : usage resultvote <idVote>" >&2
+        return 1
+    fi
+
+    # Recherche de l'événement CREATE du vote
+    local event
+    if ! event=$(awk -F '|' -v id="$vote_id" '
+        $1 == "1" && $2 == "CREATE" && $3 == id {
+            print $0
+            trouve = 1
+            exit 0
+        }
+        END {
+            if (!trouve) {
+                exit 1
+            }
+        }
+    ' "$EVENTS_FILE"); then
+        echo "Erreur : vote introuvable." >&2
+        return 1
+    fi
+
+    # on ne vérifie pas le CREATE, a ce stade la events.log est considéré fiable
+
+    local version type vote_id created_at author_id display_name64 name64 question64 mode expires options64 public_key64 signature64
+    IFS='|' read -r version type vote_id created_at author_id display_name64 name64 question64 mode expires options64 public_key64 signature64 <<< "$event"
+
+    # Décoder les informations du vote
+    local -a options
+    mapfile -t options < <(decode_field "$options64")
+    local name question
+    name=$(decode_field "$name64")
+    question=$(decode_field "$question64")
+
+    local active_replies
+    if ! active_replies=$(get_vote_active_replies "$vote_id"); then
+        return 1
+    fi
+
+    local -a counts
+    local i
+    # on initialise le tableau counts a 0 pour toutes les options sinon une option sans vote contiendra
+    # une chaine de caractère vide au lieu de 0
+    for (( i = 0; i < ${#options[@]}; i++ )); do
+        counts[i]=0
+    done
+
+    # Dépouiller les réponses actives uniquement s'il y en a
+    local choices choice total_voters=0
+    local -a choices_array
+    if [[ -n "$active_replies" ]]; then
+        while IFS='|' read -r _ choices; do
+            (( total_voters += 1 ))
+            IFS=',' read -r -a choices_array <<< "$choices"
+
+            for choice in "${choices_array[@]}"; do
+                (( counts[choice - 1] += 1 ))
+            done
+        done <<< "$active_replies"
+    fi
+
+    # Afficher l'en-tête
+    printf 'Résultat : %s\n' "$name"
+    printf 'Question : %s\n' "$question"
+    printf 'Mode     : %s\n' "$mode"
+    printf 'Participants : %d\n\n' "$total_voters"
+
+    # Afficher l'histogramme ASCII (barre de 20 caractères)
+    local bar_width=20
+    local pct filled empty bar j
+    for (( i = 0; i < ${#options[@]}; i++ )); do
+        if (( total_voters > 0 )); then
+            pct=$(( (counts[i] * 100) / total_voters ))
+            filled=$(( (counts[i] * bar_width) / total_voters )) # regle de 3 pour rammener a 20 caractere
+        else
+            pct=0
+            filled=0
+        fi
+        empty=$(( bar_width - filled ))
+
+        bar=""
+        for (( j = 0; j < filled; j++ )); do bar+="█"; done
+        for (( j = 0; j < empty; j++ )); do bar+="░"; done
+
+        # affichage
+        printf '%d. %s : [%s] %d%% (%d)\n' "$(( i + 1 ))" "${options[i]}" "$bar" "$pct" "${counts[i]}"
+    done
 }

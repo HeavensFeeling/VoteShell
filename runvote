@@ -55,6 +55,10 @@ while true; do
           repvote "${reply_args[@]}"
           ;;
 
+        resultvote)
+          resultvote "$args"
+          ;;
+
         "")
           continue
           ;;
