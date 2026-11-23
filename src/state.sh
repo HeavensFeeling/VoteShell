@@ -1,56 +1,49 @@
 get_vote_status() {
-    # Seul l'identifiant du vote est nécessaire.
-    if (( $# != 1 )); then
-        echo "Erreur : paramètres manquants." >&2
+    if (( $# < 1 || $# > 3 )); then
+        echo "Erreur : paramètres invalides." >&2
         return 1
     fi
 
     local vote_id="$1"
-    local result expires etat date_act
+    local journal="${2:-$EVENTS_FILE}"
+    local date_act="${3:-$(date +%s)}"
+    local result expires etat
 
     if [[ -z "$vote_id" ]]; then
-      echo "Erreur: vote introuvable" >&2
-      return 1
+        echo "Erreur : vote introuvable" >&2
+        return 1
     fi
 
-    # 1. Extraction de la date d'expiration et du statut de fermeture
+    # Extraction de la date d'expiration et du statut de fermeture
     if ! result=$(awk -F '|' -v id="$vote_id" '
-      BEGIN {
-        trouve = 0
-        ferme = 0
-        expires = ""
-      }
+        $1 == "1" && $3 == id {
+            if ($2 == "CREATE") {
+                trouve = 1
+                expires = $10
+            } else if ($2 == "CLOSE") {
+                ferme = 1
+            }
+        }
 
-      $1 == "1" && $3 == id {
-        if ($2 == "CREATE") {
-          trouve = 1
-          expires = $10
-        } else if ($2 == "CLOSE") {
-          ferme = 1
+        END {
+            if (!trouve) {
+                exit 1
+            }
+            if (ferme) {
+                print expires, "Ferme"
+            } else {
+                print expires, "Ouvert"
+            }
         }
-      }
-
-      END {
-        if (trouve == 0) {
-          exit 1
-        }
-        if (ferme == 1) {
-          print expires, "Ferme"
-        } else {
-          print expires, "Ouvert"
-        }
-      }
-    ' "$EVENTS_FILE"); then
-      echo "Erreur: vote introuvable" >&2
-      return 1
+    ' "$journal"); then
+        echo "Erreur : vote introuvable" >&2
+        return 1
     fi
 
-    # 2. Lecture du résultat
+    # lecture du résultat
     read -r expires etat <<< "$result"
 
-    # 3. Vérification de l'état
-    date_act=$(date +%s)
-
+    # vérification de l'état à l'instant T (date_act)
     if [[ "$etat" == "Ferme" ]]; then
         echo "CLOSED"
     elif (( date_act >= expires )); then
@@ -62,13 +55,14 @@ get_vote_status() {
 
 has_user_replied() {
    # Vérifier la présence des deux premiers paramètres
-    if (( $# != 2 )); then
+    if (( $# < 2 || $# > 3 )); then
         echo "Erreur : paramètres manquants." >&2
         return 1
     fi
 
     local vote_id="$1"
     local user_id="$2"
+    local journal="${3:-$EVENTS_FILE}"
 
     if [[ -z "$vote_id" || -z "$user_id" ]]; then
         echo "Erreur : arguments manquants." >&2
@@ -87,7 +81,7 @@ has_user_replied() {
               exit 1
           }
       }
-    ' "$EVENTS_FILE"
+    ' "$journal"
 }
 
 

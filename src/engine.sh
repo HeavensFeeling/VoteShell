@@ -1,26 +1,35 @@
 # décide si un événement est bien construit et cryptographiquement valide mais également qu'il est autorisé par l'état actuel du journal
 accept_event() {
     # Vérifier qu'un unique argument a bien été passé
-    if [[ $# -ne 1 ]]; then
-        echo "Erreur : seul l'événement doit être fourni." >&2
+    if (($# < 1)); then
+        echo "Erreur : événement manquant." >&2
         return 1
     fi
 
     local event="$1"
+    local journal="${2:-$EVENTS_FILE}"
+    local mode_validation="${3:-live}"
 
     if [[ -z "$event" ]]; then
         echo "Erreur : événement vide." >&2
         return 1
     fi
 
+    if [[ "$mode_validation" != "live" && "$mode_validation" != "replay" ]]; then
+        echo "Erreur : mode de validation inconnu." >&2
+        return 1
+    fi
+
     # Extraire la version et le type de l'événement
-    local version type
-    IFS="|" read -r version type _ <<< "$event"
+    local version type event_ts
+    IFS="|" read -r version type _ event_ts _ <<< "$event"
 
     # Ouvrir un descripteur de fichier dédié et acquérir un verrou exclusif
     # pour empêcher tout accès concurrent au journal pendant la validation et l'écriture
     local lock_fd
-    exec {lock_fd}> "$PROJECT_DIR/data/events.lock" || return 1
+    local lock_file="${journal}.lock"
+    # chaque journal dispose de son propre verrou
+    exec {lock_fd}> "$lock_file" || return 1
     if ! flock -x "$lock_fd"; then
         echo "Erreur : impossible de verrouiller le journal." >&2
         exec {lock_fd}>&-
@@ -28,22 +37,51 @@ accept_event() {
     fi
 
     # 1. Validation intrinsèque (format, champs et signature cryptographique)
-    if ! verify_event "$event"; then
+    if ! verify_event "$event" "$journal"; then
         flock -u "$lock_fd"
         exec {lock_fd}>&-
         return 1
     fi
 
+    # En mode live, interdire un événement daté dans le futur par rapport à l'horloge système
+    if [[ "$mode_validation" == "live" ]]; then
+        local now
+        if ! now=$(date +%s); then
+            flock -u "$lock_fd"
+            exec {lock_fd}>&-
+            return 1
+        fi
+        if (( event_ts > now )); then
+            echo "Erreur : horodatage de l'événement dans le futur." >&2
+            flock -u "$lock_fd"
+            exec {lock_fd}>&-
+            return 1
+        fi
+    fi
+
+    # Vérifier la chronologie par rapport au dernier événement déjà écrit dans le journal
+    if [[ -s "$journal" ]]; then # si le fichier n'est pas vite ( il contient au moins 1 autre événement )
+        local last_line last_ts
+        last_line=$(tail -n 1 -- "$journal")
+        IFS='|' read -r _ _ _ last_ts _ <<< "$last_line"
+        if (( event_ts < last_ts )); then
+            echo "Erreur : chronologie invalide par rapport au journal." >&2
+            flock -u "$lock_fd"
+            exec {lock_fd}>&-
+            return 1
+        fi
+    fi
+
     # 2. Validation contextuelle selon l'état actuel du journal
     case "$type" in
         CREATE)
-            accept_create_event "$event"
+            accept_create_event "$event" "$journal"
             ;;
         CLOSE)
-            accept_close_event "$event"
+            accept_close_event "$event" "$journal" "$event_ts"
             ;;
         REPLY | UPDATE_REPLY)
-            accept_reply_event "$event"
+            accept_reply_event "$event" "$journal" "$event_ts"
             ;;
         *)
             echo "Erreur : type d'événement inconnu." >&2
@@ -58,7 +96,7 @@ accept_event() {
 
     # 3. Enregistrer l'événement si toutes les vérifications ont réussi
     if (( code_retour == 0 )); then
-        if ! append_event "$event"; then
+        if ! append_event "$event" "$journal"; then
             echo "Erreur : impossible d'enregistrer l'événement." >&2
             code_retour=1
         fi
@@ -73,6 +111,7 @@ accept_event() {
 
 accept_create_event() {
     local event="$1"
+    local journal="${2:-$EVENTS_FILE}"
 
     # Vérifier qu'un événement a été fourni
     if [[ -z "$event" ]]; then
@@ -94,7 +133,7 @@ accept_create_event() {
         END {
             if (!trouve) exit 1
         }
-    ' "$EVENTS_FILE"; then
+    ' "$journal"; then
         echo "Erreur: ce vote existe déjà." >&2
         return 1
     fi
@@ -104,6 +143,8 @@ accept_create_event() {
 
 accept_close_event() {
     local event="$1"
+    local journal="${2:-$EVENTS_FILE}"
+    local reference_time="$3"
 
     # Vérifier qu'un événement a été fourni
     if [[ -z "$event" ]]; then
@@ -115,7 +156,7 @@ accept_close_event() {
     IFS="|" read -r version type vote_id timestamp author_id signature64 <<< "$event"
 
     local status
-    if ! status=$(get_vote_status "$vote_id"); then
+    if ! status=$(get_vote_status "$vote_id" "$journal" "$reference_time"); then
         echo "Erreur : impossible de récupérer l'état du vote." >&2
         return 1
     fi
@@ -132,6 +173,8 @@ accept_close_event() {
 
 accept_reply_event() {
     local event="$1"
+    local journal="${2:-$EVENTS_FILE}"
+    local reference_time="$3"
 
     # Vérifier qu'un événement a été fourni
     if [[ -z "$event" ]]; then
@@ -144,7 +187,7 @@ accept_reply_event() {
 
     # Vérifier que le vote est actuellement OPEN
     local status
-    if ! status=$(get_vote_status "$vote_id"); then
+    if ! status=$(get_vote_status "$vote_id" "$journal" "$reference_time"); then
         echo "Erreur : impossible de récupérer l'état du vote." >&2
         return 1
     fi
@@ -155,7 +198,7 @@ accept_reply_event() {
     fi
 
     # Vérifier que l'utilisateur n'a pas déjà voté (0 = déjà voté, 1 = pas encore voté, 2 = erreur)
-    has_user_replied "$vote_id" "$voter_id"
+    has_user_replied "$vote_id" "$voter_id" "$journal"
     local replied_status=$?
     if (( replied_status == 0 )); then
         if [[ "$type" == "REPLY" ]]; then

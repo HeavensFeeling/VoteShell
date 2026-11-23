@@ -2,6 +2,7 @@
 
 verify_event() {
     local event="$1"
+    local journal="${2:-$EVENTS_FILE}"
     local version type
 
     IFS='|' read -r version type _ <<< "$event"
@@ -11,10 +12,10 @@ verify_event() {
             verify_create_event "$event"
             ;;
         CLOSE)
-            verify_close_event "$event"
+            verify_close_event "$event" "$journal"
             ;;
         REPLY | UPDATE_REPLY)
-            verify_reply_event "$event"
+            verify_reply_event "$event" "$journal"
             ;;
         *)
             echo "Erreur : type d'événement inconnu." >&2
@@ -143,6 +144,7 @@ verify_create_event() {
 
 verify_close_event() {
     local event="$1"
+    local journal="${2:-$EVENTS_FILE}"
 
     # Vérifier que l'événement existe
     if [[ -z "$event" ]]; then
@@ -196,7 +198,7 @@ verify_close_event() {
               exit 1
             }
         }
-    ' "$EVENTS_FILE"); then
+    ' "$journal"); then
         echo "Erreur : CREATE introuvable pour $vote_id." >&2
         return 1
     fi
@@ -273,6 +275,7 @@ verify_close_event() {
 
 verify_reply_event() {
     local event="$1"
+    local journal="${2:-$EVENTS_FILE}"
 
     # Vérifier qu'un événement a été fourni
     if [[ -z "$event" ]]; then
@@ -324,7 +327,7 @@ verify_reply_event() {
               exit 1
             }
         }
-    ' "$EVENTS_FILE"); then
+    ' "$journal"); then
         echo "Erreur : CREATE introuvable pour $vote_id." >&2
         return 1
     fi
@@ -341,6 +344,12 @@ verify_reply_event() {
     local mode expires options64 create_public_key64 create_signature64
 
     IFS='|' read -r create_version create_type create_id create_created_at author_idCreate display_name64 name64 question64 mode expires options64 create_public_key64 create_signature64 <<< "$create"
+
+    # Empêcher de voter avant la création du sondage
+    if (( created_at < create_created_at )); then
+        echo "Erreur : impossible de voter avant la création du sondage." >&2
+        return 1
+    fi
 
     # Décoder les options et les ranger dans un tableau options
     local -a options

@@ -8,6 +8,18 @@ init_storage() {
 }
 
 append_event() {
-  local event="$1" # prend le premier paramètre passer a la fonction et le stock dans une variable temporaire
-  printf '%s\n' "$event" >> "$EVENTS_FILE"
+  local event="$1"
+  local journal="${2:-$EVENTS_FILE}"
+
+  if [[ -z "$event" ]]; then
+    echo "Erreur : événement vide." >&2
+    return 1
+  fi
+
+  if [[ ! -f "$journal" ]]; then
+    echo "Erreur : journal inexistant : $journal" >&2
+    return 1
+  fi
+
+  printf '%s\n' "$event" >> "$journal"
 }

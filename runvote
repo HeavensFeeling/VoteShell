@@ -6,6 +6,7 @@ PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Modules fondamentaux
 source "$PROJECT_DIR/src/storage.sh"
 source "$PROJECT_DIR/src/identity.sh"
+source "$PROJECT_DIR/src/replay.sh"
 
 # Logique métier
 source "$PROJECT_DIR/src/state.sh"
@@ -18,6 +19,7 @@ source "$PROJECT_DIR/src/commands.sh"
 
 init_storage || exit 1
 init_identity || exit 1
+replay_journal || exit 1
 
 echo "Bienvenue dans VoteShell !"
 echo "Tapez 'help' pour afficher les commandes."
