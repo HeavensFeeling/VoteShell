@@ -196,17 +196,26 @@ newvote() {
 }
 
 close_vote() {
-  if (( $# != 1 )); then
-      echo "Erreur: paramètres manquants. Usage : closevote <voteId>" >&2
+  local mode="auto"
+
+  case "${1-}" in
+    -n)
+      mode="name"
+      shift
+      ;;
+    -i)
+      mode="id"
+      shift
+      ;;
+  esac
+
+  if (( $# != 1 )) || [[ -z "$1" ]]; then
+      echo "Erreur : usage closevote [-n|-i] <idVote|nomVote>" >&2
       return 1
   fi
 
-  local vote_id="$1"
-
-  if [[ -z "$vote_id" ]]; then
-      echo "Erreur : usage closevote <idVote>" >&2
-      return 1
-  fi
+  local vote_id
+  vote_id=$(resolve_vote "$1" "$mode") || return 1
 
   local closed_at
   closed_at=$(date +%s) || return 1
@@ -258,38 +267,40 @@ close_vote() {
 }
 
 catvote() {
-  if (( $# != 1 )); then
-      echo "Erreur: paramètres manquants. Usage : catvote <voteId>" >&2
+  local mode="auto"
+
+  case "${1-}" in
+    -n)
+      mode="name"
+      shift
+      ;;
+    -i)
+      mode="id"
+      shift
+      ;;
+  esac
+
+  if (( $# != 1 )) || [[ -z "$1" ]]; then
+      echo "Erreur : usage catvote [-n|-i] <idVote|nomVote>" >&2
       return 1
   fi
 
-  local vote_id="$1"
+  local vote_id
+  vote_id=$(resolve_vote "$1" "$mode") || return 1
+
+  # Recherche de l'id du vote dans la liste de votes
   local event
-
-  if [[ -z "$vote_id" ]]; then
-    echo "Erreur: usage catvote <idVote>"
-    return 1
-  fi
-
-  # recherche de l'id du vote dans la liste de vote
   if ! event=$(awk -F '|' -v id="$vote_id" '
-    BEGIN {
-      trouve = 0
-    }
-
-    $2 == "CREATE" && $3 == id && $1 == "1" {
+    $1 == "1" && $2 == "CREATE" && $3 == id {
       print $0
       trouve = 1
       exit 0
     }
-
     END {
-      if (trouve == 0) {
-        exit 1
-      }
+      if (trouve == 0) exit 1
     }
   ' "$EVENTS_FILE"); then
-    echo "Erreur: vote introuvable."
+    echo "Erreur : vote introuvable." >&2
     return 1
   fi
 
@@ -340,17 +351,39 @@ catvote() {
 # exemple d'utilisation : repvote "vote42" 1 3
 repvote() {
     local modify=0
-    if [[ "${1-}" == "-m" ]]; then
-        modify=1
-        shift 1
-    fi
+    local search_mode="auto"
 
-    if (( $# < 2 )); then
-        echo "Erreur: paramètres manquants. Usage : repvote [-m] <voteId> <choix>" >&2
+    while (( $# > 0 )); do
+        case "$1" in
+            -m)
+                modify=1
+                shift
+                ;;
+            -n)
+                search_mode="name"
+                shift
+                ;;
+            -i)
+                search_mode="id"
+                shift
+                ;;
+            -*)
+                echo "Erreur : option inconnue '$1'." >&2
+                return 1
+                ;;
+            *)
+                break
+                ;;
+        esac
+    done
+
+    if (( $# < 2 )) || [[ -z "$1" ]]; then
+        echo "Erreur : paramètres manquants. Usage : repvote [-m] [-n|-i] <idVote|nomVote> <choix...>" >&2
         return 1
     fi
 
-    local vote_id="$1"
+    local vote_id
+    vote_id=$(resolve_vote "$1" "$search_mode") || return 1
 
     # Mettre les réponses choisies dans un tableau
     shift 1
@@ -426,17 +459,26 @@ repvote() {
 }
 
 resultvote() {
-    if (( $# != 1 )); then
-        echo "Erreur : paramètres manquants. Usage : resultvote <voteId>" >&2
+    local mode="auto"
+
+    case "${1-}" in
+        -n)
+            mode="name"
+            shift
+            ;;
+        -i)
+            mode="id"
+            shift
+            ;;
+    esac
+
+    if (( $# != 1 )) || [[ -z "$1" ]]; then
+        echo "Erreur : usage resultvote [-n|-i] <idVote|nomVote>" >&2
         return 1
     fi
 
-    local vote_id="$1"
-
-    if [[ -z "$vote_id" ]]; then
-        echo "Erreur : usage resultvote <idVote>" >&2
-        return 1
-    fi
+    local vote_id
+    vote_id=$(resolve_vote "$1" "$mode") || return 1
 
     # Recherche de l'événement CREATE du vote
     local event

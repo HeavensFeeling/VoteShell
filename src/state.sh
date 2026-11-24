@@ -246,3 +246,110 @@ get_vote_active_replies() {
 
     return 0
 }
+
+
+resolve_vote() {
+    if (( $# < 1 || $# > 2 )); then
+        echo "Erreur : paramètres invalides." >&2
+        return 2
+    fi
+
+    local identifier="$1"
+    local mode="${2:-auto}"
+
+    if [[ -z "$identifier" ]]; then
+        echo "Erreur : identifiant ou nom manquant." >&2
+        return 2
+    fi
+
+    local by_id="" by_name=""
+
+    case "$mode" in
+        auto)
+            by_id=$(find_vote_by_id "$identifier") || return 2
+            by_name=$(find_votes_by_name "$identifier") || return 2
+            ;;
+        id)
+            by_id=$(find_vote_by_id "$identifier") || return 2
+            ;;
+        name)
+            by_name=$(find_votes_by_name "$identifier") || return 2
+            ;;
+        *)
+            echo "Erreur : mode de recherche invalide." >&2
+            return 2
+            ;;
+    esac
+
+    # Rassembler les identifiants, supprimer les lignes vides et éliminer les doublons
+    local -a matches=()
+
+    mapfile -t matches < <(printf '%s\n' "$by_id" "$by_name" | awk 'NF && !seen[$0]++')
+
+    # Vérifier le nombre de correspondances
+    case "${#matches[@]}" in
+        0)
+            echo "Erreur : vote introuvable." >&2
+            return 1
+            ;;
+        1)
+            printf '%s\n' "${matches[0]}"
+            return 0
+            ;;
+        *)
+            echo "Erreur : recherche ambiguë, essayer plutôt de faire une recherche par identifiant." >&2
+            echo "Identifiants correspondants :" >&2
+            printf '  %s\n' "${matches[@]}" >&2
+            return 3
+            ;;
+    esac
+}
+
+find_votes_by_name() {
+    if (( $# != 1 )); then
+        return 2
+    fi
+
+    local vote_name="$1"
+
+    if [[ -z "$vote_name" ]]; then
+        return 2
+    fi
+
+    if [[ ! -f "$EVENTS_FILE" || ! -r "$EVENTS_FILE" ]]; then
+        return 2
+    fi
+
+    local name64
+    name64=$(encode_field "$vote_name") || return 2
+
+    awk -F '|' -v name64="$name64" '
+        $1 == "1" && $2 == "CREATE" && $7 == name64 {
+            print $3
+        }
+    ' "$EVENTS_FILE" || return 2
+}
+
+
+find_vote_by_id() {
+    if (( $# != 1 )); then
+        return 2
+    fi
+
+    local vote_id="$1"
+
+    if [[ -z "$vote_id" ]]; then
+        return 2
+    fi
+
+    if [[ ! -f "$EVENTS_FILE" || ! -r "$EVENTS_FILE" ]]; then
+        return 2
+    fi
+
+    awk -F '|' -v id="$vote_id" '
+        $1 == "1" && $2 == "CREATE" && $3 == id {
+            print $3
+            exit
+        }
+    ' "$EVENTS_FILE" || return 2
+}

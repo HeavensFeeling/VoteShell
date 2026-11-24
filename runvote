@@ -27,6 +27,16 @@ echo "Tapez 'help' pour afficher les commandes."
 while true; do
     read -r -p "voteshell> " command args || break
 
+    cmd_args=()
+    if [[ -n "$args" ]]; then
+        if ! parsed_args=$(xargs -r printf '%s\n' <<< "$args"); then
+            echo "Erreur : syntaxe des arguments invalide." >&2
+            continue
+        fi
+
+        mapfile -t cmd_args <<< "$parsed_args"
+    fi
+
     case "$command" in
         help)
             show_help
@@ -35,36 +45,27 @@ while true; do
             echo "Au revoir !"
             break
             ;;
-
         whoami)
-          cmd_whoami
-          ;;
-
+            cmd_whoami
+            ;;
         newvote)
-          newvote
-          ;;
-
+            newvote "${cmd_args[@]}"
+            ;;
         closevote)
-          close_vote "$args"
-          ;;
-
+            close_vote "${cmd_args[@]}"
+            ;;
         catvote)
-          catvote "$args"
-          ;;
-
+            catvote "${cmd_args[@]}"
+            ;;
         repvote)
-          read -r -a reply_args <<< "$args"
-          repvote "${reply_args[@]}"
-          ;;
-
+            repvote "${cmd_args[@]}"
+            ;;
         resultvote)
-          resultvote "$args"
-          ;;
-
+            resultvote "${cmd_args[@]}"
+            ;;
         "")
-          continue
-          ;;
-
+            continue
+            ;;
         *)
             echo "Commande inconnue : $command"
             ;;
