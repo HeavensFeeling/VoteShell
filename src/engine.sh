@@ -83,6 +83,9 @@ accept_event() {
         REPLY | UPDATE_REPLY)
             accept_reply_event "$event" "$journal" "$event_ts"
             ;;
+        DELETE)
+            accept_delete_event "$event" "$journal" "$event_ts"
+            ;;
         *)
             echo "Erreur : type d'événement inconnu." >&2
             flock -u "$lock_fd"
@@ -167,6 +170,33 @@ accept_close_event() {
     fi
 
     # verify_close_event vérifie déjà que la fermeture a lieu pendant la durée de vie du vote.
+
+    return 0
+}
+
+accept_delete_event() {
+    local event="$1"
+    local journal="${2:-$EVENTS_FILE}"
+    local reference_time="$3"
+
+    if [[ -z "$event" ]]; then
+        echo "Erreur : événement vide." >&2
+        return 1
+    fi
+
+    local version type vote_id timestamp author_id signature64
+    IFS="|" read -r version type vote_id timestamp author_id signature64 <<< "$event"
+
+    local status
+    if ! status=$(get_vote_status "$vote_id" "$journal" "$reference_time"); then
+        echo "Erreur : impossible de récupérer l'état du vote." >&2
+        return 1
+    fi
+
+    if [[ "$status" == "DELETED" ]]; then
+        echo "Erreur : ce vote a déjà été supprimé." >&2
+        return 1
+    fi
 
     return 0
 }

@@ -63,6 +63,9 @@ while true; do
         resultvote)
             resultvote "${cmd_args[@]}"
             ;;
+        rmvote)
+            rmvote "${cmd_args[@]}"
+            ;;
         "")
             continue
             ;;

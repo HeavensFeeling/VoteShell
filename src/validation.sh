@@ -17,6 +17,9 @@ verify_event() {
         REPLY | UPDATE_REPLY)
             verify_reply_event "$event" "$journal"
             ;;
+        DELETE)
+            verify_delete_event "$event" "$journal"
+            ;;
         *)
             echo "Erreur : type d'événement inconnu." >&2
             return 1
@@ -263,6 +266,131 @@ verify_close_event() {
     # Vérifier la signature CLOSE avec la clé du CREATE
     if ! verify_operation "$operation_file" "$signature_file" "$public_key_file"; then
         echo "Erreur : signature CLOSE invalide pour $vote_id." >&2
+        rm -rf -- "$temp_dir"
+        return 1
+    fi
+
+    # Nettoyage
+    rm -rf -- "$temp_dir"
+
+    return 0
+}
+
+verify_delete_event() {
+    local event="$1"
+    local journal="${2:-$EVENTS_FILE}"
+
+    # Vérifier que l'événement existe
+    if [[ -z "$event" ]]; then
+        echo "Erreur : événement DELETE vide." >&2
+        return 1
+    fi
+
+    # Vérifier le nombre de champs (6 champs = 5 séparateurs)
+    local separators="${event//[^|]/}"
+    if [[ ${#separators} -ne 5 ]]; then
+        echo "Erreur : format DELETE invalide." >&2
+        return 1
+    fi
+
+    # Extraire les champs
+    local version type vote_id deleted_at author_idDelete signature64
+    IFS='|' read -r version type vote_id deleted_at author_idDelete signature64 <<< "$event"
+
+    # Vérifier la version et le type
+    if [[ "$version" != "1" || "$type" != "DELETE" ]]; then
+        echo "Erreur : type ou version invalide." >&2
+        return 1
+    fi
+
+    # Vérifier les champs obligatoires
+    if [[ -z "$vote_id" || -z "$deleted_at" || -z "$author_idDelete" || -z "$signature64" ]]; then
+        echo "Erreur : champs DELETE manquants." >&2
+        return 1
+    fi
+
+    # Vérifier le format de la date
+    if [[ ! "$deleted_at" =~ ^[0-9]+$ ]]; then
+        echo "Erreur : date de suppression invalide." >&2
+        return 1
+    fi
+
+    # Retrouver l'événement CREATE
+    local create
+    if ! create=$(awk -F '|' -v id="$vote_id" '
+        $1 == "1" && $2 == "CREATE" && $3 == id {
+            print $0
+            found = 1
+            exit
+        }
+        END {
+            if (!found) {
+                exit 1
+            }
+        }
+    ' "$journal"); then
+        echo "Erreur : CREATE introuvable pour $vote_id." >&2
+        return 1
+    fi
+
+    # Vérifier le CREATE
+    if ! verify_create_event "$create"; then
+        echo "Erreur : CREATE non authentique." >&2
+        return 1
+    fi
+
+    # Récupérer l'auteur et la clé publique du CREATE
+    local create_version create_type create_id created_at
+    local author_idCreate display_name64 name64 question64
+    local mode expires options64 public_key64 create_signature64
+    IFS='|' read -r create_version create_type create_id created_at author_idCreate display_name64 name64 question64 mode expires options64 public_key64 create_signature64 <<< "$create"
+
+    # Vérifier que DELETE annonce le même auteur que CREATE
+    if [[ "$author_idDelete" != "$author_idCreate" ]]; then
+        echo "Erreur : seul l'auteur du vote peut le supprimer." >&2
+        return 1
+    fi
+
+    # Vérifier que la suppression n'est pas antérieure à la création
+    # (contrairement à CLOSE on autorise la suppression même si le vote est expiré)
+    if (( deleted_at < created_at )); then
+        echo "Erreur : date de suppression antérieure à la création du vote." >&2
+        return 1
+    fi
+
+    # Préparer les fichiers temporaires
+    local payload="${event%|*}"
+    local temp_dir
+    temp_dir=$(mktemp -d) || return 1
+
+    local operation_file="$temp_dir/operation"
+    local signature_file="$temp_dir/signature"
+    local public_key_file="$temp_dir/public.pem"
+
+    # Écrire exactement le contenu signé
+    if ! printf '%s' "$payload" > "$operation_file"; then
+        echo "Erreur : écriture du payload." >&2
+        rm -rf -- "$temp_dir"
+        return 1
+    fi
+
+    # Décoder la signature DELETE
+    if ! printf '%s' "$signature64" | base64 --decode > "$signature_file"; then
+        echo "Erreur : signature Base64 invalide." >&2
+        rm -rf -- "$temp_dir"
+        return 1
+    fi
+
+    # Décoder la clé publique provenant du CREATE
+    if ! printf '%s' "$public_key64" | base64 --decode > "$public_key_file"; then
+        echo "Erreur : clé publique Base64 invalide." >&2
+        rm -rf -- "$temp_dir"
+        return 1
+    fi
+
+    # Vérifier la signature DELETE avec la clé du CREATE
+    if ! verify_operation "$operation_file" "$signature_file" "$public_key_file"; then
+        echo "Erreur : signature DELETE invalide pour $vote_id." >&2
         rm -rf -- "$temp_dir"
         return 1
     fi

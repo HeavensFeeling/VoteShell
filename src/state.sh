@@ -14,7 +14,7 @@ get_vote_status() {
         return 1
     fi
 
-    # Extraction de la date d'expiration et du statut de fermeture
+    # Extraction de la date d'expiration et du statut de fermeture/suppression
     if ! result=$(awk -F '|' -v id="$vote_id" '
         $1 == "1" && $3 == id {
             if ($2 == "CREATE") {
@@ -22,6 +22,8 @@ get_vote_status() {
                 expires = $10
             } else if ($2 == "CLOSE") {
                 ferme = 1
+            } else if ($2 == "DELETE") {
+                supprime = 1
             }
         }
 
@@ -29,7 +31,9 @@ get_vote_status() {
             if (!trouve) {
                 exit 1
             }
-            if (ferme) {
+            if (supprime) {
+                print expires, "Supprime"
+            } else if (ferme) {
                 print expires, "Ferme"
             } else {
                 print expires, "Ouvert"
@@ -40,11 +44,13 @@ get_vote_status() {
         return 1
     fi
 
-    # lecture du résultat
+    # Lecture du résultat
     read -r expires etat <<< "$result"
 
-    # vérification de l'état à l'instant T (date_act)
-    if [[ "$etat" == "Ferme" ]]; then
+    # Vérification de l'état à l'instant T (date_act)
+    if [[ "$etat" == "Supprime" ]]; then
+        echo "DELETED"
+    elif [[ "$etat" == "Ferme" ]]; then
         echo "CLOSED"
     elif (( date_act >= expires )); then
         echo "EXPIRED"
@@ -325,7 +331,16 @@ find_votes_by_name() {
 
     awk -F '|' -v name64="$name64" '
         $1 == "1" && $2 == "CREATE" && $7 == name64 {
-            print $3
+            actifs[$3] = 1
+        }
+        $1 == "1" && $2 == "DELETE" {
+            delete actifs[$3]
+        }
+
+        END {
+            for (id in actifs) {
+              print id
+            }
         }
     ' "$EVENTS_FILE" || return 2
 }
@@ -348,8 +363,17 @@ find_vote_by_id() {
 
     awk -F '|' -v id="$vote_id" '
         $1 == "1" && $2 == "CREATE" && $3 == id {
-            print $3
-            exit
+            trouve = 1
+        }
+
+        $1 == "1" && $2 == "DELETE" && $3 == id {
+            supprime = 1
+        }
+
+        END {
+            if (trouve && !supprime) {
+              print id
+            }
         }
     ' "$EVENTS_FILE" || return 2
 }

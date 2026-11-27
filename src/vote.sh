@@ -254,11 +254,11 @@ close_vote() {
   # Nettoyer les fichiers temporaires
   rm -f -- "$operation_file" "$signature_file"
 
-  local close_event
-  close_event="${payload}|${signature64}"
+  local delete_event
+  delete_event="${payload}|${signature64}"
 
   # Vérifier la validité de l'événement dans le contexte actuel et l'enregistrer
-  if ! accept_event "$close_event"; then
+  if ! accept_event "$delete_event"; then
       return 1
   fi
 
@@ -563,4 +563,93 @@ resultvote() {
         # affichage
         printf '%d. %s : [%s] %d%% (%d)\n' "$(( i + 1 ))" "${options[i]}" "$bar" "$pct" "${counts[i]}"
     done
+}
+
+rmvote() {
+    local mode="auto"
+
+    case "${1-}" in
+      -n)
+        mode="name"
+        shift
+        ;;
+      -i)
+        mode="id"
+        shift
+        ;;
+    esac
+
+    if (( $# != 1 )) || [[ -z "$1" ]]; then
+        echo "Erreur : usage rmvote [-n|-i] <idVote|nomVote>" >&2
+        return 1
+    fi
+
+    local vote_id
+    vote_id=$(resolve_vote "$1" "$mode") || return 1
+
+    local confirmation
+    while true; do
+        read -r -p "Confirmer vous la suppression du vote ? (o/n) : " confirmation || return 1
+        case "$confirmation" in
+            o|O)
+              break
+              ;;
+            n|N)
+              echo "Suppression annulé."
+              return 0
+              ;;
+            *)
+              echo "Vous devez répondre par o ou n."
+              continue
+              ;;
+        esac
+    done
+
+    local deleted_at
+    deleted_at=$(date +%s) || return 1
+
+    local payload
+    printf -v payload '%s|%s|%s|%s|%s' "1" "DELETE" "$vote_id" "$deleted_at" "$USER_ID"
+
+    # SIGNER LE PAYLOAD
+    local operation_file signature_file signature64
+    # fichiers temporaires
+    operation_file=$(mktemp) || return 1
+    signature_file=$(mktemp) || {
+      rm -rf -- "$operation_file"
+      return 1
+    }
+
+    # enregistrer les données a signer
+    if ! printf '%s' "$payload" > "$operation_file"; then
+      rm -rf -- "$operation_file" "$signature_file"
+      return 1
+    fi
+
+    # signer avec la clé privée
+    if ! sign_operation "$operation_file" "$signature_file"; then
+      echo "Erreur: signature impossible." >&2
+      rm -rf -- "$operation_file" "$signature_file"
+      return 1
+    fi
+
+    # encodé cette signature en base64
+    if ! signature64=$(base64 < "$signature_file" | tr -d '\n' ); then
+      rm -rf -- "$operation_file" "$signature_file"
+      return 1
+    fi
+
+    # Nettoyer les fichiers temporaires
+    rm -f -- "$operation_file" "$signature_file"
+
+    local delete_event
+    delete_event="${payload}|${signature64}"
+
+    # Vérifier la validité de l'événement dans le contexte actuel et l'enregistrer
+    if ! accept_event "$delete_event"; then
+        return 1
+    fi
+
+    echo "Suppression accepté pour le vote :"
+    echo "$vote_id ."
 }
