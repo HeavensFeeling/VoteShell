@@ -487,5 +487,32 @@ get_vote_definition() {
             }
             print ligne
         }
-    ' "$journal"
+    ' "$journal" || return 2
+}
+
+get_all_vote_definitions() {
+    if (( $# != 0 )); then
+        echo "Erreur: cette fonction ne prends aucun paramètre." >&2
+        return 1
+    fi
+
+    if [[ ! -f "$EVENTS_FILE" || ! -r "$EVENTS_FILE" ]]; then
+        return 2
+    fi
+
+    awk -F '|' '
+        $1 == 1 && ( $2 == "CREATE" || $2 == "EDIT" ) {
+            votes[$3] = $0
+        }
+
+        $1 == 1 && $2 == "DELETE" {
+            delete votes[$3]
+        }
+
+        END {
+            for ( id in votes ) {
+                print votes[id]
+            }
+        }
+    ' "$EVENTS_FILE" || return 2
 }

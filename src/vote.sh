@@ -866,3 +866,51 @@ editvote() {
     echo "Modification acceptée pour le vote :"
     echo "$vote_id"
 }
+
+lsvote() {
+    if (( $# > 1 )); then
+        echo "Erreur : usage lsvote [user|motif]." >&2
+        return 1
+    fi
+
+    local motif="${1:-}"
+
+    local votes
+    if ! votes=$(get_all_vote_definitions); then
+        echo "Erreur : impossible de récupérer les votes." >&2
+        return 1
+    fi
+
+    if [[ -z "$votes" ]]; then
+        echo "Aucun vote enregistré ou non supprimé."
+        return 0
+    fi
+
+    local compteur=0
+    local name question display_name
+    local vote_id author_id display_name64 name64 question64
+
+    while IFS='|' read -r _ _ vote_id _ author_id display_name64 name64 question64 _; do
+
+        name=$(decode_field "$name64") || return 1
+        question=$(decode_field "$question64") || return 1
+        display_name=$(decode_field "$display_name64") || return 1
+
+        if [[ -z "$motif" || "$author_id" == "$motif" ||"$display_name" == "$motif" || "$name" == *"$motif"* || "$question" == *"$motif"* ]]; then
+            if ! catvote -i "$vote_id"; then
+                return 1
+            fi
+
+            (( compteur += 1 ))
+        fi
+
+    done <<< "$votes"
+
+    if (( compteur == 0 )); then
+        echo "Aucun vote ne correspond à la recherche."
+    else
+        echo "$compteur vote(s) correspondant(s)."
+    fi
+
+    return 0
+}
