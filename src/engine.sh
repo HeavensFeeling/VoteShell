@@ -86,6 +86,9 @@ accept_event() {
         DELETE)
             accept_delete_event "$event" "$journal" "$event_ts"
             ;;
+        EDIT)
+            accept_edit_event "$event" "$journal" "$event_ts"
+            ;;
         *)
             echo "Erreur : type d'événement inconnu." >&2
             flock -u "$lock_fd"
@@ -246,4 +249,48 @@ accept_reply_event() {
     fi
 
     return 0
+}
+
+accept_edit_event() {
+    local event="$1"
+    local journal="${2:-$EVENTS_FILE}"
+    local reference_time="$3"
+
+    # Vérifier qu'un événement a été fourni
+    if [[ -z "$event" ]]; then
+        echo "Erreur : événement vide." >&2
+        return 1
+    fi
+
+    local version type vote_id edited_at author_id display_name64 name64 question64 mode expires options64 signature64
+    IFS='|' read -r  version type vote_id edited_at author_id display_name64 name64 question64 mode expires options64 signature64 <<< "$event"
+
+
+    local status
+    if ! status=$(get_vote_status "$vote_id" "$journal" "$reference_time"); then
+        echo "Erreur : impossible de récupérer l'état du vote." >&2
+        return 1
+    fi
+
+    if [[ "$status" != "OPEN" ]]; then
+        echo "Erreur : impossible de modifier un vote non ouvert (état : $status)." >&2
+        return 1
+    fi
+
+    has_vote_replies "$vote_id" "$journal"
+    local replied_status=$?
+
+    case "$replied_status" in
+        0)
+            echo "Erreur : un utilisateur a déjà voté." >&2
+            return 1
+            ;;
+        1)
+            return 0
+            ;;
+        *)
+            echo "Erreur : impossible de vérifier les réponses." >&2
+            return 1
+            ;;
+    esac
 }

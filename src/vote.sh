@@ -254,11 +254,11 @@ close_vote() {
   # Nettoyer les fichiers temporaires
   rm -f -- "$operation_file" "$signature_file"
 
-  local delete_event
-  delete_event="${payload}|${signature64}"
+  local close_event
+  close_event="${payload}|${signature64}"
 
   # Vérifier la validité de l'événement dans le contexte actuel et l'enregistrer
-  if ! accept_event "$delete_event"; then
+  if ! accept_event "$close_event"; then
       return 1
   fi
 
@@ -288,28 +288,27 @@ catvote() {
   local vote_id
   vote_id=$(resolve_vote "$1" "$mode") || return 1
 
+  # on récupère le create pour la date de création
+  local create created_at
+  if ! create=$(get_create_event "$vote_id"); then
+      echo "Erreur : CREATE introuvable." >&2
+      return 1
+  fi
+
+  IFS='|' read -r _ _ _ created_at _ <<< "$create"
+
   # Recherche de l'id du vote dans la liste de votes
-  local event
-  if ! event=$(awk -F '|' -v id="$vote_id" '
-    $1 == "1" && $2 == "CREATE" && $3 == id {
-      print $0
-      trouve = 1
-      exit 0
-    }
-    END {
-      if (trouve == 0) exit 1
-    }
-  ' "$EVENTS_FILE"); then
-    echo "Erreur : vote introuvable." >&2
-    return 1
+  local vote_def
+  if ! vote_def=$(get_vote_definition "$vote_id"); then
+      echo "Erreur: vote introuvable." >&2
+      return 1
   fi
 
   # on ne vérifie pas le CREATE, a ce stade la events.log est considéré fiable
 
   # on représente notre vote
-  local version type vote_id created_at author_id display_name64 name64 question64 mode expires options64 public_key64 signature64
-
-  IFS='|' read -r version type vote_id created_at author_id display_name64 name64 question64 mode expires options64 public_key64 signature64 <<< "$event"
+  local version type vote_id author_id display_name64 name64 question64 mode expires options64
+  IFS='|' read -r version type vote_id _ author_id display_name64 name64 question64 mode expires options64 _ <<< "$vote_def"
 
   local name question display_name
   name=$(decode_field "$name64") || return 1
@@ -481,27 +480,16 @@ resultvote() {
     vote_id=$(resolve_vote "$1" "$mode") || return 1
 
     # Recherche de l'événement CREATE du vote
-    local event
-    if ! event=$(awk -F '|' -v id="$vote_id" '
-        $1 == "1" && $2 == "CREATE" && $3 == id {
-            print $0
-            trouve = 1
-            exit 0
-        }
-        END {
-            if (!trouve) {
-                exit 1
-            }
-        }
-    ' "$EVENTS_FILE"); then
+    local vote_def
+    if ! vote_def=$(get_vote_definition "$vote_id"); then
         echo "Erreur : vote introuvable." >&2
         return 1
     fi
 
     # on ne vérifie pas le CREATE, a ce stade la events.log est considéré fiable
 
-    local version type vote_id created_at author_id display_name64 name64 question64 mode expires options64 public_key64 signature64
-    IFS='|' read -r version type vote_id created_at author_id display_name64 name64 question64 mode expires options64 public_key64 signature64 <<< "$event"
+    local version type vote_id created_at author_id display_name64 name64 question64 mode expires options64
+    IFS='|' read -r version type vote_id created_at author_id display_name64 name64 question64 mode expires options64 _ <<< "$vote_def"
 
     # Décoder les informations du vote
     local -a options
@@ -652,4 +640,229 @@ rmvote() {
 
     echo "Suppression accepté pour le vote :"
     echo "$vote_id ."
+}
+
+editvote() {
+    local search_mode="auto"
+
+    case "$1" in
+      -n)
+        search_mode="name"
+        shift
+        ;;
+      -i)
+        search_mode="id"
+        shift
+        ;;
+    esac
+
+    if (( $# != 1 )) || [[ -z "$1" ]]; then
+        echo "Erreur : usage editvote [-n|-i] <idVote|nomVote>" >&2
+        return 1
+    fi
+
+    local vote_id
+    vote_id=$(resolve_vote "$1" "$search_mode") || return 1
+
+    # Récupérer la définition actuelle du vote (CREATE ou dernier EDIT)
+    local vote
+    if ! vote=$(get_vote_definition "$vote_id"); then
+        echo "Erreur : vote introuvable." >&2
+        return 1
+    fi
+
+    local version type _ created_at author_id display_name64 name64 question64 mode expires options64
+    IFS='|' read -r version type _ created_at author_id display_name64 name64 question64 mode expires options64 _ <<< "$vote"
+
+    # Nom du vote
+    local old_voteName new_voteName
+    old_voteName=$(decode_field "$name64") || return 1
+    read -r -p "Nouveau nom de vote [$old_voteName] : " new_voteName || return 1
+    new_voteName="${new_voteName:-$old_voteName}"
+
+    # Question
+    local old_question new_question
+    old_question=$(decode_field "$question64") || return 1
+    read -r -p "Nouvelle question [$old_question] : " new_question || return 1
+    new_question="${new_question:-$old_question}"
+
+    # Mode et propositions
+    local answer changeProp=0
+    while true; do
+        read -r -p "Modifier les propositions et le mode (o/n) [n] : " answer || return 1
+        answer="${answer:-n}"
+
+        case "$answer" in
+            o|O)
+                changeProp=1;
+                break
+                ;;
+            n|N)
+                changeProp=0;
+                break
+                ;;
+            *) echo "Erreur : vous devez répondre par o ou n."
+               ;;
+        esac
+    done
+
+    if (( changeProp == 1 )); then
+        while true; do
+            read -r -p "Choix multiple (o/n) [o] : " answer || return 1
+            answer="${answer:-o}"
+
+            case "$answer" in
+                o|O)
+                    mode="multiple";
+                    break
+                    ;;
+                n|N)
+                    mode="single";
+                    break
+                    ;;
+                *)
+                  echo "Erreur : vous devez répondre par o ou n."
+                  ;;
+            esac
+        done
+
+        echo "Entrez au moins deux propositions."
+        echo "Laissez vide pour terminer."
+        local -a options=()
+
+        while true; do
+            local number=$(( ${#options[@]} + 1 ))
+            read -r -p "Proposition $number : " answer || return 1
+
+            if [[ -z "$answer" ]]; then
+                if (( ${#options[@]} < 2 )); then
+                    echo "Alerte : vous devez entrer au moins deux propositions pour formuler un vote."
+                    continue
+                fi
+                break
+            fi
+            options+=("$answer")
+        done
+
+        options64=$(printf '%s\n' "${options[@]}" | base64 | tr -d '\n') || return 1
+    fi
+
+    # Identité affichée
+    local new_displayName default
+    local old_DisplayName=$(decode_field "$display_name64")
+    if [[ -z "$old_DisplayName" ]]; then
+        default="n"
+    else
+        default="o"
+    fi
+    while true; do
+        read -r -p "Afficher votre nom d'utilisateur ? (o/n) [$default] : " answer || return 1
+        answer="${answer:-$default}"
+
+        case "$answer" in
+            o|O)
+                new_displayName=$(id -un) || return 1;
+                break
+                ;;
+            n|N)
+                new_displayName="";
+                break
+                ;;
+            *)
+              echo "Erreur : répondez par oui ou non (o/n)." ;;
+        esac
+    done
+
+    # Date de fin
+    local changeDate=0
+    while true; do
+        read -r -p "Modifier la date de fin (o/n) [n] : " answer || return 1
+        answer="${answer:-n}"
+
+        case "$answer" in
+            o|O)
+                changeDate=1;
+                break
+                ;;
+            n|N)
+                changeDate=0;
+                break
+                ;;
+            *)
+                echo "Erreur : vous devez répondre par o ou n." ;;
+        esac
+    done
+
+    local now
+    if (( changeDate == 1 )); then
+        local end_date newExpires
+        while true; do
+            read -r -p "Nouvelle date de fin (AAAA-MM-JJ HH:MM) : " end_date || return 1
+
+            if ! [[ "$end_date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}$ ]]; then
+                echo "Erreur : format de date incorrect." >&2
+                continue
+            fi
+
+            if ! newExpires=$(date -d "$end_date" '+%s'); then
+                echo "Erreur : date invalide."
+                continue
+            fi
+
+            now=$(date +%s) || return 1
+            if (( newExpires <= now )); then
+                echo "Erreur : la date fournie doit être future."
+                continue
+            fi
+
+            expires="$newExpires"
+            break
+        done
+    fi
+
+    local edited_at
+    edited_at=$(date +%s) || return 1
+
+    # RE encoder les champs modifiés en Base64
+    name64=$(encode_field "$new_voteName") || return 1
+    question64=$(encode_field "$new_question") || return 1
+    display_name64=$(encode_field "$new_displayName") || return 1
+
+    local payload
+    printf -v payload '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s' "1" "EDIT" "$vote_id" "$edited_at" "$USER_ID" "$display_name64" "$name64" "$question64" "$mode" "$expires" "$options64"
+
+    # Signer le payload
+    local operation_file signature_file signature64
+    operation_file=$(mktemp) || return 1
+    signature_file=$(mktemp) || {
+        rm -rf -- "$operation_file"
+        return 1
+    }
+
+    if ! printf '%s' "$payload" > "$operation_file"; then
+        rm -rf -- "$operation_file" "$signature_file"
+        return 1
+    fi
+
+    if ! sign_operation "$operation_file" "$signature_file"; then
+        echo "Erreur : signature impossible." >&2
+        rm -rf -- "$operation_file" "$signature_file"
+        return 1
+    fi
+
+    if ! signature64=$(base64 < "$signature_file" | tr -d '\n'); then
+        rm -rf -- "$operation_file" "$signature_file"
+        return 1
+    fi
+
+    rm -f -- "$operation_file" "$signature_file"
+
+    local event="${payload}|${signature64}"
+
+    if ! accept_event "$event"; then
+        return 1
+    fi
+
+    echo "Modification acceptée pour le vote :"
+    echo "$vote_id"
 }

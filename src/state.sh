@@ -14,11 +14,17 @@ get_vote_status() {
         return 1
     fi
 
+    if [[ ! -f "$journal" || ! -r "$journal" ]]; then
+        return 2
+    fi
+
     # Extraction de la date d'expiration et du statut de fermeture/suppression
     if ! result=$(awk -F '|' -v id="$vote_id" '
         $1 == "1" && $3 == id {
             if ($2 == "CREATE") {
                 trouve = 1
+                expires = $10
+            } else if ($2 == "EDIT") {
                 expires = $10
             } else if ($2 == "CLOSE") {
                 ferme = 1
@@ -63,7 +69,7 @@ has_user_replied() {
    # Vérifier la présence des deux premiers paramètres
     if (( $# < 2 || $# > 3 )); then
         echo "Erreur : paramètres manquants." >&2
-        return 1
+        return 2
     fi
 
     local vote_id="$1"
@@ -72,6 +78,10 @@ has_user_replied() {
 
     if [[ -z "$vote_id" || -z "$user_id" ]]; then
         echo "Erreur : arguments manquants." >&2
+        return 2
+    fi
+
+    if [[ ! -f "$journal" || ! -r "$journal" ]]; then
         return 2
     fi
 
@@ -90,6 +100,38 @@ has_user_replied() {
     ' "$journal"
 }
 
+has_vote_replies() {
+    # Vérifier la présence des deux premiers paramètres
+    if (( $# < 1 || $# > 2 )); then
+        echo "Erreur : paramètres manquants." >&2
+        return 2
+    fi
+
+    local vote_id="$1"
+    local journal="${2:-$EVENTS_FILE}"
+
+    if [[ -z "$vote_id" ]]; then
+        echo "Erreur : argument manquant." >&2
+        return 2
+    fi
+
+    if [[ ! -f "$journal" || ! -r "$journal" ]]; then
+        return 2
+    fi
+
+    awk -F '|' -v vote_id="$vote_id" '
+      $1 == "1" && $2 == "REPLY" && $3 == vote_id {
+          trouve = 1
+          exit 0
+      }
+
+      END {
+          if (!trouve) {
+              exit 1
+          }
+      }
+    ' "$journal"
+}
 
 
 validate_choices() {
@@ -329,17 +371,21 @@ find_votes_by_name() {
     local name64
     name64=$(encode_field "$vote_name") || return 2
 
+    # attention trouver le nom du vote une fois ne suffit pas, car un edit peut modifier le nom du vote
     awk -F '|' -v name64="$name64" '
-        $1 == "1" && $2 == "CREATE" && $7 == name64 {
-            actifs[$3] = 1
+        $1 == "1" && ($2 == "CREATE" || $2 == "EDIT") {
+            actifs[$3] = $7
         }
+
         $1 == "1" && $2 == "DELETE" {
             delete actifs[$3]
         }
 
         END {
             for (id in actifs) {
-              print id
+                if (actifs[id] == name64) {
+                    print id
+                }
             }
         }
     ' "$EVENTS_FILE" || return 2
@@ -376,4 +422,70 @@ find_vote_by_id() {
             }
         }
     ' "$EVENTS_FILE" || return 2
+}
+
+get_create_event() {
+    if (( $# < 1 || $# > 2 )); then
+        echo "Erreur: paramètres manquants." >&2
+        return 1
+    fi
+
+    local vote_id="$1"
+    local journal="${2:-$EVENTS_FILE}"
+
+    if [[ -z "$vote_id" ]]; then
+        echo "Erreur: argument manquant." >&2
+        return 1
+    fi
+
+    if [[ ! -f "$journal" || ! -r "$journal" ]]; then
+        return 2
+    fi
+
+    awk -F '|' -v id="$vote_id" '
+        $1 == "1" && $2 == "CREATE" && $3 == id {
+            print $0
+            trouve = 1
+            exit 0
+        }
+
+        END {
+            if (!trouve) {
+                exit 1
+            }
+        }
+    ' "$journal"
+}
+
+get_vote_definition() {
+    if (( $# < 1 || $# > 2 )); then
+        echo "Erreur: paramètres manquants." >&2
+        return 1
+    fi
+
+    local vote_id="$1"
+    local journal="${2:-$EVENTS_FILE}"
+
+    if [[ -z "$vote_id" ]]; then
+        echo "Erreur: argument manquant." >&2
+        return 1
+    fi
+
+    if [[ ! -f "$journal" || ! -r "$journal" ]]; then
+        return 2
+    fi
+
+    awk -F '|' -v id="$vote_id" '
+        $1 == "1" && ($2 == "CREATE" || $2 == "EDIT") && $3 == id {
+            trouve = 1
+            ligne = $0
+        }
+
+        END {
+            if (!trouve) {
+                exit 1
+            }
+            print ligne
+        }
+    ' "$journal"
 }
