@@ -15,6 +15,7 @@ get_vote_status() {
     fi
 
     if [[ ! -f "$journal" || ! -r "$journal" ]]; then
+        echo "Erreur : journal inexistant ou illisible." >&2
         return 2
     fi
 
@@ -253,48 +254,48 @@ get_user_active_reply() {
     return 0
 }
 
-
 get_vote_active_replies() {
-    # vérifier que le vote a bien été fournit
-    if (( $# != 1 )); then
-        echo "Erreur: paramètres manquants." >&2
+    # Autoriser un argument (sans période) ou trois (avec période)
+    if (( $# != 1 && $# != 3 )); then
+        echo "Erreur : nombre de paramètres incorrect." >&2
         return 1
     fi
 
     local vote_id="$1"
+    local start="${2:-0}"
+    local end="${3:-}"
 
     if [[ -z "$vote_id" ]]; then
-        echo "Erreur: argument manquant." >&2
+        echo "Erreur : argument manquant." >&2
         return 1
     fi
 
-    # on vérifie que le journal existe et est lisible
+    # Vérifier que le journal existe et est lisible
     if [[ ! -f "$EVENTS_FILE" || ! -r "$EVENTS_FILE" ]]; then
         echo "Erreur : journal inaccessible." >&2
         return 2
     fi
 
     local result
-    if ! result=$(awk -F '|' -v vote_id="$vote_id" '
-      $1 == "1" && $3 == vote_id && ($2 == "REPLY" || $2 == "UPDATE_REPLY") {
-          reponses[$5] = $6
-      }
+    if ! result=$(awk -F '|' -v vote_id="$vote_id" -v start="$start" -v end="$end" '
+        $1 == "1" && $3 == vote_id && ($2 == "REPLY" || $2 == "UPDATE_REPLY") && $4 >= start && (end == "" || $4 < end) {
+            reponses[$5] = $6
+        }
 
-      END {
-          for (user in reponses) {
-              print user "|" reponses[user]
-          }
-      }
+        END {
+            for (user in reponses) {
+                print user "|" reponses[user]
+            }
+        }
     ' "$EVENTS_FILE"); then
         echo "Erreur technique lors du dépouillement du vote." >&2
-        return 1
+        return 2
     fi
 
     printf '%s\n' "$result"
 
     return 0
 }
-
 
 resolve_vote() {
     if (( $# < 1 || $# > 2 )); then
@@ -439,6 +440,7 @@ get_create_event() {
     fi
 
     if [[ ! -f "$journal" || ! -r "$journal" ]]; then
+        echo "Erreur : journal inexistant ou illisible." >&2
         return 2
     fi
 
@@ -472,6 +474,7 @@ get_vote_definition() {
     fi
 
     if [[ ! -f "$journal" || ! -r "$journal" ]]; then
+        echo "Erreur : journal inexistant ou illisible." >&2
         return 2
     fi
 

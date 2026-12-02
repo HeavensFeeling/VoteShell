@@ -343,8 +343,6 @@ catvote() {
     echo "Proposition $compteur: $proposition"
     ((compteur += 1))
   done < <(decode_field "$options64")
-
-  echo
 }
 
 # exemple d'utilisation : repvote "vote42" 1 3
@@ -488,42 +486,35 @@ resultvote() {
 
     # on ne vérifie pas le CREATE, a ce stade la events.log est considéré fiable
 
-    local version type vote_id created_at author_id display_name64 name64 question64 mode expires options64
-    IFS='|' read -r version type vote_id created_at author_id display_name64 name64 question64 mode expires options64 _ <<< "$vote_def"
+    local name64 question64 mode options64
+    IFS='|' read -r _ _ _ _ _ _ name64 question64 mode _ options64 _ <<< "$vote_def"
 
     # Décoder les informations du vote
     local -a options
     mapfile -t options < <(decode_field "$options64")
     local name question
-    name=$(decode_field "$name64")
-    question=$(decode_field "$question64")
+    name=$(decode_field "$name64") || return 1
+    question=$(decode_field "$question64") || return 1
 
-    local active_replies
-    if ! active_replies=$(get_vote_active_replies "$vote_id"); then
-        return 1
-    fi
+    # on récupère les données sur le vote
+    local results
+    results=$(get_vote_results "$vote_id") || return 1
 
+    local total_voters
     local -a counts
-    local i
-    # on initialise le tableau counts a 0 pour toutes les options sinon une option sans vote contiendra
-    # une chaine de caractère vide au lieu de 0
-    for (( i = 0; i < ${#options[@]}; i++ )); do
-        counts[i]=0
-    done
 
-    # Dépouiller les réponses actives uniquement s'il y en a
-    local choices choice total_voters=0
-    local -a choices_array
-    if [[ -n "$active_replies" ]]; then
-        while IFS='|' read -r _ choices; do
-            (( total_voters += 1 ))
-            IFS=',' read -r -a choices_array <<< "$choices"
+    local type value count
 
-            for choice in "${choices_array[@]}"; do
-                (( counts[choice - 1] += 1 ))
-            done
-        done <<< "$active_replies"
-    fi
+    while IFS='|' read -r type value count; do
+        case "$type" in
+            PARTICIPANTS)
+                total_voters="$value"
+                ;;
+            OPTION)
+                counts[value - 1]="$count"
+                ;;
+        esac
+    done <<< "$results"
 
     # Afficher l'en-tête
     printf 'Résultat : %s\n' "$name"
@@ -533,7 +524,7 @@ resultvote() {
 
     # Afficher l'histogramme ASCII (barre de 20 caractères)
     local bar_width=20
-    local pct filled empty bar j
+    local pct filled empty bar i j
     for (( i = 0; i < ${#options[@]}; i++ )); do
         if (( total_voters > 0 )); then
             pct=$(( (counts[i] * 100) / total_voters ))
@@ -549,7 +540,7 @@ resultvote() {
         for (( j = 0; j < empty; j++ )); do bar+="░"; done
 
         # affichage
-        printf '%d. %s : [%s] %d%% (%d)\n' "$(( i + 1 ))" "${options[i]}" "$bar" "$pct" "${counts[i]}"
+        printf '%d. %s :\n [%s] %d%% (%d)\n' "$(( i + 1 ))" "${options[i]}" "$bar" "$pct" "${counts[i]}"
     done
 }
 
@@ -640,6 +631,131 @@ rmvote() {
 
     echo "Suppression accepté pour le vote :"
     echo "$vote_id ."
+}
+
+stat_vote() {
+    local search_mode="auto"
+
+    case "${1-}" in
+        -n)
+            search_mode="name"
+            shift
+            ;;
+        -i)
+            search_mode="id"
+            shift
+            ;;
+    esac
+
+    if (( $# != 1 && $# != 3 )) || [[ -z "$1" ]]; then
+        echo "Erreur : usage statvote [-n|-i] <idVote|nomVote> [debut fin]" >&2
+        return 1
+    fi
+
+    local vote_id
+    vote_id=$(resolve_vote "$1" "$search_mode") || return 1
+
+    # Récupérer et vérifier la période facultative
+    local period start end
+    local period_label="Historique complet"
+
+    if (( $# == 3 )); then
+        period=$(parse_period "$2" "$3") || return 1
+
+        IFS='|' read -r start end <<< "$period"
+
+        period_label="Du $2 au $3 inclus"
+    fi
+
+    # Récupérer les informations du vote
+    local create vote_def status results
+
+    create=$(get_create_event "$vote_id") || return 1
+
+    vote_def=$(get_vote_definition "$vote_id") || return 1
+
+    status=$(get_vote_status "$vote_id") || return 1
+
+    # Calculer les résultats avec ou sans période
+    if (( $# == 3 )); then
+        results=$(get_vote_results "$vote_id" "$start" "$end") || return 1
+    else
+        results=$(get_vote_results "$vote_id") || return 1
+    fi
+
+    # Préparer le répertoire de destination
+    local report_dir="$PROJECT_DIR/reports"
+    mkdir -p -- "$report_dir" || return 1
+
+    local output_file
+    local now=$(date +%Y-%m-%d)
+
+    if (( $# == 3 )); then
+        output_file="$report_dir/statvote-${vote_id}-${start}-TO-${end}.pdf"
+    else
+        output_file="$report_dir/statvote-${vote_id}-${now}.pdf"
+    fi
+
+    # Générer le rapport
+    if ! generate_vote_report "$create" "$vote_def" "$status" "$results" "$output_file" "$period_label"; then
+        echo "Erreur : impossible de générer le rapport." >&2
+        return 1
+    fi
+
+    echo "Rapport PDF généré avec succès :"
+    echo "$output_file"
+
+    return 0
+}
+
+sys_vote() {
+    if (( $# != 0 && $# != 2 )); then
+        echo "Erreur: usage sysvote [debut fin]" >&2
+        return 1
+    fi
+
+    # Récupérer et vérifier la période facultative
+    local period start end
+    local period_label="Historique complet"
+
+    if (( $# == 2 )); then
+        period=$(parse_period "$1" "$2") || return 1
+
+        IFS='|' read -r start end <<< "$period"
+
+        period_label="Du $1 au $2 inclus"
+    fi
+
+    # calculer l'activité système sur la période
+    local stats
+    if (( $# == 2 )); then
+        stats=$(get_system_stats "$start" "$end") || return 1
+    else
+        stats=$(get_system_stats) || return 1
+    fi
+
+    # Préparer le répertoire de destination
+    local report_dir="$PROJECT_DIR/reports"
+    mkdir -p -- "$report_dir" || return 1
+
+    local output_file now
+    now=$(date +%Y-%m-%d) || return 1
+
+    if (( $# == 2 )); then
+        output_file="$report_dir/sysvote-${start}-TO-${end}.pdf"
+    else
+        output_file="$report_dir/sysvote-${now}.pdf"
+    fi
+
+    if ! generate_system_report "$stats" "$output_file" "$period_label"; then
+        echo "Erreur: impossible de générer le rapport" >&2
+        return 1
+    fi
+
+    echo "Rapport PDF généré avec succès :"
+    echo "$output_file"
+
+    return 0
 }
 
 editvote() {
