@@ -10,22 +10,50 @@ source "$PROJECT_DIR/src/replay.sh"
 
 # Logique métier
 source "$PROJECT_DIR/src/state.sh"
+source "$PROJECT_DIR/src/stats.sh"
 source "$PROJECT_DIR/src/vote.sh"
 source "$PROJECT_DIR/src/validation.sh"
 source "$PROJECT_DIR/src/engine.sh"
 
 # Commandes et interface
 source "$PROJECT_DIR/src/commands.sh"
+source "$PROJECT_DIR/src/report.sh"
 
 init_storage || exit 1
 init_identity || exit 1
 replay_journal || exit 1
 
+# Configuration de l'historique et de l'édition de ligne (Readline)
+HISTFILE="$PROJECT_DIR/data/.voteshell_history"
+HISTSIZE=500
+HISTFILESIZE=500
+
+# Charger l'historique des sessions précédentes s'il existe
+if [[ -f "$HISTFILE" ]]; then
+    history -r "$HISTFILE"
+fi
+
+# Autocomplétion des commandes avec la touche Tab
+complete -E -I -W "newvote closevote rmvote editvote catvote repvote lsvote resultvote statvote sysvote whoami help exit quit"
+
 echo "Bienvenue dans VoteShell !"
 echo "Tapez 'help' pour afficher les commandes."
 
 while true; do
-    read -r -p "voteshell> " command args || break
+    # -E active Readline
+    read -E -r -p "voteshell> " line || break
+
+    # Ignorer les lignes vides sans les ajouter à l'historique
+    if [[ -z "$line" ]]; then
+        continue
+    fi
+
+    # Enregistrer la commande dans l'historique
+    history -s "$line"
+    history -w "$HISTFILE"
+
+    # Découper la ligne saisie en commande et arguments
+    IFS=' ' read -r command args <<< "$line"
 
     cmd_args=()
     if [[ -n "$args" ]]; then
@@ -71,6 +99,12 @@ while true; do
             ;;
         lsvote)
             lsvote "${cmd_args[@]}"
+            ;;
+        statvote)
+            stat_vote "${cmd_args[@]}"
+            ;;
+        sysvote)
+            sys_vote "${cmd_args[@]}"
             ;;
         "")
             continue
