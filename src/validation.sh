@@ -428,11 +428,11 @@ verify_reply_event() {
         return 1
     fi
 
-    IFS='|' read -r _ _ _ def_ts _ _ _ _ mode _ options64 _ <<< "$vote_def"
+    IFS='|' read -r _ _ _ def_ts _ _ _ _ mode expires options64 _ <<< "$vote_def"
 
-    # Empêcher de voter avant la création (ou la dernière modification) du sondage
-    if (( created_at < def_ts )); then
-        echo "Erreur : horodatage de la réponse antérieur au sondage." >&2
+    # Empêcher de voter avant la création/modification ou après l'expiration du sondage
+    if (( created_at < def_ts || created_at >= expires )); then
+        echo "Erreur : horodatage de la réponse incohérent avec la durée du sondage." >&2
         return 1
     fi
 

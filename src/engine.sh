@@ -24,8 +24,8 @@ accept_event() {
     local version type event_ts
     IFS="|" read -r version type _ event_ts _ <<< "$event"
 
-    # Ouvrir un descripteur de fichier dédié et acquérir un verrou exclusif
-    # pour empêcher tout accès concurrent au journal pendant la validation et l'écriture
+    # Acquérir un verrou exclusif pour empêcher plusieurs instances
+    # de VoteShell de valider et d'écrire simultanément dans le journal
     local lock_fd
     local lock_file="${journal}.lock"
     # chaque journal dispose de son propre verrou
@@ -43,7 +43,9 @@ accept_event() {
         return 1
     fi
 
-    # En mode live, interdire un événement daté dans le futur par rapport à l'horloge système
+    local reference_time="$event_ts"
+
+    # En mode live, vérifier que l'horodatage reste dans une fenêtre réaliste autour de now
     if [[ "$mode_validation" == "live" ]]; then
         local now
         if ! now=$(date +%s); then
@@ -51,12 +53,22 @@ accept_event() {
             exec {lock_fd}>&-
             return 1
         fi
-        if (( event_ts > now )); then
+
+        if (( event_ts > now + 5 )); then
             echo "Erreur : horodatage de l'événement dans le futur." >&2
             flock -u "$lock_fd"
             exec {lock_fd}>&-
             return 1
         fi
+
+        if (( event_ts < now - 15 )); then
+            echo "Erreur : horodatage de l'événement trop ancien." >&2
+            flock -u "$lock_fd"
+            exec {lock_fd}>&-
+            return 1
+        fi
+
+        reference_time="$now"
     fi
 
     # Vérifier la chronologie par rapport au dernier événement déjà écrit dans le journal
@@ -75,19 +87,19 @@ accept_event() {
     # 2. Validation contextuelle selon l'état actuel du journal
     case "$type" in
         CREATE)
-            accept_create_event "$event" "$journal"
+            accept_create_event "$event" "$journal" "$reference_time"
             ;;
         CLOSE)
-            accept_close_event "$event" "$journal" "$event_ts"
+            accept_close_event "$event" "$journal" "$reference_time"
             ;;
         REPLY | UPDATE_REPLY)
-            accept_reply_event "$event" "$journal" "$event_ts"
+            accept_reply_event "$event" "$journal" "$reference_time"
             ;;
         DELETE)
-            accept_delete_event "$event" "$journal" "$event_ts"
+            accept_delete_event "$event" "$journal" "$reference_time"
             ;;
         EDIT)
-            accept_edit_event "$event" "$journal" "$event_ts"
+            accept_edit_event "$event" "$journal" "$reference_time"
             ;;
         *)
             echo "Erreur : type d'événement inconnu." >&2
@@ -117,6 +129,7 @@ accept_event() {
 
 accept_create_event() {
     local event="$1"
+    local reference_time="$3"
     local journal="${2:-$EVENTS_FILE}"
 
     # Vérifier qu'un événement a été fourni
@@ -129,6 +142,11 @@ accept_create_event() {
     local version type vote_id created_at author_id display_name64 name64 question64 mode expires options64 public_key64 signature64
 
     IFS='|' read -r  version type vote_id created_at author_id display_name64 name64 question64 mode expires options64 public_key64 signature64 <<< "$event"
+
+    if (( reference_time >= expires )); then
+        echo "Erreur : la date d'expiration doit être postérieure à l'instant actuel." >&2
+        return 1
+    fi
 
     # Vérifier si un create avec le même ID n'existerai pas déjà
     if awk -F '|' -v id="$vote_id" '
@@ -265,6 +283,10 @@ accept_edit_event() {
     local version type vote_id edited_at author_id display_name64 name64 question64 mode expires options64 signature64
     IFS='|' read -r  version type vote_id edited_at author_id display_name64 name64 question64 mode expires options64 signature64 <<< "$event"
 
+    if (( reference_time >= expires )); then
+        echo "Erreur : la date d'expiration doit être postérieure à l'instant actuel." >&2
+        return 1
+    fi
 
     local status
     if ! status=$(get_vote_status "$vote_id" "$journal" "$reference_time"); then

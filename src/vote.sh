@@ -66,7 +66,7 @@ newvote() {
   done
 
   # date
-  local end_date expires created_at
+  local end_date expires now
 
   while true; do
     read -r -p "Date de fin (AAAA-MM-JJ HH:MM) : " end_date || return 1
@@ -82,9 +82,10 @@ newvote() {
       continue
     fi
 
-    created_at=$(date +%s)
-    if (( expires <= created_at )); then
-      echo "Erreur: la date fourni doit être future"
+    # vérification immédiate pour ne pas faire saisir les propositions pour rien
+    now=$(date +%s) || return 1
+    if (( expires <= now )); then
+      echo "Erreur : la date fournie doit être future." >&2
       continue
     fi
 
@@ -130,6 +131,13 @@ newvote() {
 
     break
   done
+
+  local created_at
+  created_at=$(date +%s)
+  if (( expires <= created_at )); then
+    echo "Erreur: la date fourni doit être future" >&2
+    return 1
+  fi
 
   local vote_id
   read -r vote_id < /proc/sys/kernel/random/uuid
