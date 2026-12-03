@@ -124,6 +124,11 @@ accept_event() {
     flock -u "$lock_fd"
     exec {lock_fd}>&-
 
+    # Diffuser uniquement les événements locaux acceptés
+    if (( code_retour == 0 )) && [[ "$mode_validation" == "live" && "$journal" == "$EVENTS_FILE" ]] && declare -F broadcast_journal >/dev/null && [[ -f "${PEERS_FILE:-}" ]]; then
+        broadcast_journal </dev/null >> "$PROJECT_DIR/data/network.log" 2>&1 &
+    fi
+
     return "$code_retour"
 }
 

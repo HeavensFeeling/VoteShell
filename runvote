@@ -18,10 +18,25 @@ source "$PROJECT_DIR/src/engine.sh"
 # Commandes et interface
 source "$PROJECT_DIR/src/commands.sh"
 source "$PROJECT_DIR/src/report.sh"
+source "$PROJECT_DIR/src/sync.sh"
+source "$PROJECT_DIR/src/network.sh"
 
 init_storage || exit 1
 init_identity || exit 1
 replay_journal || exit 1
+
+# Activer le réseau seulement si un fichier de pairs a été configuré.
+if [[ -f "$PEERS_FILE" ]]; then
+    if start_network; then
+        trap 'stop_sync; stop_network' EXIT
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
+        start_sync
+        echo "Réseau VoteShell actif sur $NETWORK_BIND:$NETWORK_PORT."
+    else
+        echo "Réseau indisponible : fonctionnement local." >&2
+    fi
+fi
 
 # Configuration de l'historique et de l'édition de ligne (Readline)
 HISTFILE="$PROJECT_DIR/data/.voteshell_history"
