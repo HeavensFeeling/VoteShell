@@ -45,22 +45,23 @@ accept_event() {
 
     local reference_time="$event_ts"
 
-    # En mode live, vérifier que l'horodatage reste dans une fenêtre réaliste autour de now
+    # Refuser tout événement situé dans le futur, en mode live comme en mode replay
+    local now
+    if ! now=$(date +%s); then
+        flock -u "$lock_fd"
+        exec {lock_fd}>&-
+        return 1
+    fi
+
+    if (( event_ts > now + 5 )); then
+        echo "Erreur : horodatage de l'événement dans le futur." >&2
+        flock -u "$lock_fd"
+        exec {lock_fd}>&-
+        return 1
+    fi
+
+    # En mode live uniquement, refuser les événements trop anciens et utiliser now comme référence
     if [[ "$mode_validation" == "live" ]]; then
-        local now
-        if ! now=$(date +%s); then
-            flock -u "$lock_fd"
-            exec {lock_fd}>&-
-            return 1
-        fi
-
-        if (( event_ts > now + 5 )); then
-            echo "Erreur : horodatage de l'événement dans le futur." >&2
-            flock -u "$lock_fd"
-            exec {lock_fd}>&-
-            return 1
-        fi
-
         if (( event_ts < now - 15 )); then
             echo "Erreur : horodatage de l'événement trop ancien." >&2
             flock -u "$lock_fd"
