@@ -16,7 +16,7 @@ source "$PROJECT_DIR/src/validation.sh"
 source "$PROJECT_DIR/src/engine.sh"
 
 # Commandes et interface
-source "$PROJECT_DIR/src/commands.sh"
+source "$PROJECT_DIR/src/help.sh"
 source "$PROJECT_DIR/src/report.sh"
 source "$PROJECT_DIR/src/sync.sh"
 source "$PROJECT_DIR/src/network.sh"
@@ -48,15 +48,21 @@ if [[ -f "$HISTFILE" ]]; then
     history -r "$HISTFILE"
 fi
 
-# Autocomplétion des commandes avec la touche Tab
-complete -E -I -W "newvote closevote rmvote editvote catvote repvote lsvote resultvote statvote sysvote whoami help exit quit"
+# Autocomplétion des commandes avec la touche Tab (a partir de bash 5.3)
+READ_OPTION="-e"
 
+if (( BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 3) )); then
+    READ_OPTION="-E"
+    complete -E -I -W "newvote closevote rmvote editvote catvote repvote lsvote resultvote statvote sysvote pull push clear help exit quit"
+else
+    echo "Info : Bash 5.3 requis pour l'autocomplétion des commandes."
+fi
 echo "Bienvenue dans VoteShell !"
 echo "Tapez 'help' pour afficher les commandes."
 
 while true; do
     # -E active Readline
-    read -E -r -p "voteshell> " line || break
+    read "$READ_OPTION" -r -p "voteshell> " line || break
 
     # Ignorer les lignes vides sans les ajouter à l'historique
     if [[ -z "$line" ]]; then
@@ -88,9 +94,6 @@ while true; do
             echo "Au revoir !"
             break
             ;;
-        whoami)
-            cmd_whoami
-            ;;
         newvote)
             newvote "${cmd_args[@]}"
             ;;
@@ -120,6 +123,15 @@ while true; do
             ;;
         sysvote)
             sys_vote "${cmd_args[@]}"
+            ;;
+        pull)
+            sync_peers
+            ;;
+        push)
+            broadcast_journal
+            ;;
+        clear)
+            clear_journal
             ;;
         "")
             continue

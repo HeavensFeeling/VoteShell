@@ -118,7 +118,7 @@ newvote() {
     read -r -p "Afficher votre nom d'utilisateur ? (o/n) : " display_choice || return 1
     case "$display_choice" in
       o|O)
-        display_name=$(id -un) || return 1
+        read -r -p "Nom d'auteur (vide pour rester anonyme) : " display_name || return 1
         ;;
       n|N)
         display_name=""
@@ -965,7 +965,8 @@ editvote() {
 
         case "$answer" in
             o|O)
-                new_displayName=$(id -un) || return 1;
+                read -r -p "Nom d'auteur [$old_DisplayName] : " new_displayName || return 1
+                new_displayName="${new_displayName:-$old_DisplayName}"
                 break
                 ;;
             n|N)

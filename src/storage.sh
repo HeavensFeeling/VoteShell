@@ -23,3 +23,28 @@ append_event() {
 
   printf '%s\n' "$event" >> "$journal"
 }
+
+clear_journal() (
+    local confirmation lock_fd
+
+    echo "Attention : tous les événements locaux seront supprimés."
+
+    read -r -p "Confirmer la suppression (o/n) [n] : " confirmation || return 1
+
+    if [[ "$confirmation" != "o" && "$confirmation" != "O" ]]; then
+        echo "Suppression annulée."
+        return 0
+    fi
+
+    # Verrouiller le journal avant de le vider
+    exec {lock_fd}> "$EVENTS_FILE.lock" || return 1
+    flock -x "$lock_fd" || return 1
+
+    if ! > "$EVENTS_FILE"; then
+        echo "Erreur : impossible de vider le journal." >&2
+        return 1
+    fi
+
+    echo "Journal local vidé avec succès."
+    return 0
+)
