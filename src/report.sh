@@ -28,8 +28,8 @@ latex_escape() {
     done
 }
 
-# Écrit le document LaTeX, les données proviennent de stat_vote()
-write_vote_latex() {
+# Écrit le contenu LaTeX d’un vote, sans en-tête ni fin de document
+write_vote_section() {
     local create="$1" vote_def="$2" status="$3" results="$4" period_label="$5"
     local created_at vote_id display_name64 name64 question64 mode expires options64
     IFS='|' read -r _ _ _ created_at _ <<< "$create"
@@ -94,20 +94,6 @@ write_vote_latex() {
             ;;
     esac
 
-    cat <<'EOF'
-\documentclass[11pt,a4paper]{article}
-\usepackage[utf8]{inputenc}
-\usepackage[T1]{fontenc}
-\usepackage[margin=2.3cm]{geometry}
-\usepackage{xcolor}
-\definecolor{voteBlue}{RGB}{40,77,112}
-\setlength{\parindent}{0pt}
-\setlength{\parskip}{5pt}
-\begin{document}
-{\small VOTESHELL \hfill Rapport statistique}\\[3pt]
-\hrule
-\vspace{8pt}
-EOF
 
     printf '\\section*{%s}\n' "$(latex_escape "$name")"
     printf '\\textbf{Question :} %s\\par\n' "$(latex_escape "$question")"
@@ -135,48 +121,48 @@ EOF
     if (( total_voters == 0 )); then
         printf '\\medskip\nAucun participant pour le moment.\\par\n'
     fi
+}
+
+# En-tête commun aux trois types de rapports.
+write_report_header() {
+    local title="$1"
+    cat <<'EOF'
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{xcolor}
+\definecolor{voteBlue}{RGB}{40,77,112}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\begin{document}
+EOF
+    printf '{\\small VOTESHELL \\hfill %s}\\\\[3pt]\n' "$(latex_escape "$title")"
+    printf '%s\n' '\hrule' '\vspace{8pt}'
+}
+
+write_vote_latex() {
+    write_report_header "Rapport statistique" || return 1
+    write_vote_section "$@" || return 1
     printf '%s\n' '\end{document}'
 }
 
-# Compile le LaTeX dans un dossier temporaire, puis copie uniquement le PDF
-generate_vote_report() {
-    if (( $# != 6 )); then
-        echo 'Erreur : six paramètres attendus pour le rapport.' >&2
-        return 1
-    fi
-    if ! command -v pdflatex >/dev/null 2>&1; then
-        echo 'Erreur : pdflatex est nécessaire pour générer le PDF.' >&2
-        return 1
-    fi
+# Assembler un rapport utilisateur à partir des sections déjà préparées.
+write_author_latex() {
+    local author_id="$1" period_label="$2"
+    shift 2
+    local section
 
-    local output_file="$5"
-    local temp_dir
-    local period_label="$6"
-    temp_dir=$(mktemp -d) || return 1
+    write_report_header "Rapport utilisateur" || return 1
+    printf '\\section*{Votes de cet utilisateur}\n'
+    printf '\\textbf{Identifiant :} \\texttt{%s}\\par\n' "$(latex_escape "$author_id")"
+    printf '\\textbf{Nombre de votes :} %d\\par\n' "$#"
+    printf '\\textbf{Période :} %s\\par\n' "$(latex_escape "$period_label")"
 
-    if ! write_vote_latex "$1" "$2" "$3" "$4" "$period_label" > "$temp_dir/report.tex"; then
-        echo 'Erreur : impossible de préparer le document LaTeX.' >&2
-        rm -rf -- "$temp_dir"
-        return 1
-    fi
-
-    # Désactive l'exécution de commandes shell depuis LaTeX afin d'empêcher les injections de commandes système lors de la compilation
-    # sous shell pour ne pas être affecté par le cd
-    if ! (cd -- "$temp_dir" && pdflatex -no-shell-escape -halt-on-error -interaction=nonstopmode report.tex > compilation.log 2>&1); then
-        echo 'Erreur : compilation LaTeX impossible.' >&2
-        tail -n 25 -- "$temp_dir/compilation.log" >&2
-        rm -rf -- "$temp_dir"
-        return 1
-    fi
-
-    # on renomme le fichier du rapport
-    if ! cp -- "$temp_dir/report.pdf" "$output_file"; then
-        rm -rf -- "$temp_dir"
-        return 1
-    fi
-
-    rm -rf -- "$temp_dir"
-    return 0
+    for section in "$@"; do
+        printf '%s\n' '\clearpage' "$section"
+    done
+    printf '%s\n' '\end{document}'
 }
 
 # Écrit le rapport d'activité du système à partir des statistiques de sys_vote()
@@ -227,22 +213,8 @@ write_system_latex() {
         esac
     done <<< "$results"
 
-    # Même présentation que le rapport d'un vote individuel
-    cat <<'EOF'
-\documentclass[11pt,a4paper]{article}
-\usepackage[utf8]{inputenc}
-\usepackage[T1]{fontenc}
-\usepackage[margin=2.3cm]{geometry}
-\usepackage{xcolor}
-\definecolor{voteBlue}{RGB}{40,77,112}
-\setlength{\parindent}{0pt}
-\setlength{\parskip}{5pt}
-\begin{document}
-{\small VOTESHELL \hfill Rapport système}\\[3pt]
-\hrule
-\vspace{8pt}
-\section*{Statistiques du système}
-EOF
+    write_report_header "Rapport système" || return 1
+    printf '%s\n' '\section*{Statistiques du système}'
 
     printf '\\textbf{Période :} %s\\par\n' "$(latex_escape "$period_label")"
     printf '\\textbf{Votes créés :} %d\\par\n' "$nb_create"
@@ -274,31 +246,24 @@ EOF
     printf '%s\n' '\end{document}'
 }
 
-# Compile le LaTeX dans un dossier temporaire, puis copie uniquement le PDF
-generate_system_report() {
-    if (( $# != 3 )); then
-        echo "Erreur : trois paramètres attendus pour le rapport." >&2
-        return 1
-    fi
-
+# Compile le texte LaTeX et copie le PDF vers le chemin demandé
+compile_report() {
+    local latex_content="$1" output_file="$2"
     if ! command -v pdflatex >/dev/null 2>&1; then
         echo 'Erreur : pdflatex est nécessaire pour générer le PDF.' >&2
         return 1
     fi
 
-    local output_file="$2"
     local temp_dir
-    local period_label="$3"
     temp_dir=$(mktemp -d) || return 1
 
-    if ! write_system_latex "$1" "$period_label" > "$temp_dir/report.tex"; then
-        echo 'Erreur : impossible de préparer le document LaTeX.' >&2
+    # Écrire le document LaTeX dans le dossier temporaire
+    if ! printf '%s\n' "$latex_content" > "$temp_dir/report.tex"; then
         rm -rf -- "$temp_dir"
         return 1
     fi
 
-    # Désactive l'exécution de commandes shell depuis LaTeX afin d'empêcher les injections de commandes système lors de la compilation
-    # sous shell pour ne pas être affecté par le cd
+    # Compiler sans exécution de commandes externes, le cd reste dans le sous-shell
     if ! (cd -- "$temp_dir" && pdflatex -no-shell-escape -halt-on-error -interaction=nonstopmode report.tex > compilation.log 2>&1); then
         echo 'Erreur : compilation LaTeX impossible.' >&2
         tail -n 25 -- "$temp_dir/compilation.log" >&2
@@ -306,7 +271,6 @@ generate_system_report() {
         return 1
     fi
 
-    # on renomme le fichier du rapport
     if ! cp -- "$temp_dir/report.pdf" "$output_file"; then
         rm -rf -- "$temp_dir"
         return 1

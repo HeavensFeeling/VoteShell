@@ -519,3 +519,25 @@ get_all_vote_definitions() {
         }
     ' "$EVENTS_FILE" || return 2
 }
+
+# Récupérer les identifiants des votes non supprimés créés par un auteur
+get_votes_by_author() {
+    local author_id="$1"
+
+    awk -F '|' -v author="$author_id" '
+        $1 == "1" && $2 == "CREATE" && $5 == author {
+            n++
+            ids[n] = $3
+        }
+        $1 == "1" && $2 == "DELETE" {
+            deleted[$3] = 1
+        }
+        END {
+            for (i = 1; i <= n; i++) {
+                if (!(ids[i] in deleted)) {
+                    print ids[i]
+                }
+            }
+        }
+    ' "$EVENTS_FILE"
+}

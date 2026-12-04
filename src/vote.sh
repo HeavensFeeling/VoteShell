@@ -647,7 +647,83 @@ rmvote() {
     echo "$vote_id ."
 }
 
+# Sélectionner le rapport par vote ou par identifiant cryptographique.
 stat_vote() {
+    case "${1-}" in
+        -u)
+            shift
+            stat_user_votes "$@"
+            ;;
+        -i|-n)
+            stat_single_vote "$@"
+            ;;
+        *)
+            if [[ "${1-}" =~ ^[0-9a-f]{64}$ ]]; then
+                stat_user_votes "$@"
+            else
+                stat_single_vote "$@"
+            fi
+            ;;
+    esac
+}
+
+# Générer un PDF regroupant les résultats des votes créés par un utilisateur.
+stat_user_votes() {
+    if (( $# != 1 && $# != 3 )) || ! [[ "$1" =~ ^[0-9a-f]{64}$ ]]; then
+        echo "Erreur : usage statvote [-u] <author_id> [debut fin]" >&2
+        return 1
+    fi
+
+    local author_id="$1" period start="" end=""
+    local period_label="Historique complet" suffix
+    if (( $# == 3 )); then
+        period=$(parse_period "$2" "$3") || return 1
+        IFS='|' read -r start end <<< "$period"
+        period_label="Du $2 au $3 inclus"
+        suffix="${start}-TO-${end}"
+    else
+        suffix=$(date +%Y-%m-%d) || return 1
+    fi
+
+    # Sélectionner uniquement les votes non supprimés de cet auteur
+    local votes
+    votes=$(get_votes_by_author "$author_id") || return 1
+    if [[ -z "$votes" ]]; then
+        echo "Erreur : aucun vote non supprimé pour cet utilisateur." >&2
+        return 1
+    fi
+    local -a vote_ids
+    mapfile -t vote_ids <<< "$votes"
+
+    local report_dir="$PROJECT_DIR/reports"
+    mkdir -p -- "$report_dir" || return 1
+    local output_file="$report_dir/statvote-user-${author_id}-${suffix}.pdf"
+
+    # Récupérer les données et préparer une section LaTeX pour chaque vote
+    local vote_id create vote_def status results section
+    local -a sections=()
+    for vote_id in "${vote_ids[@]}"; do
+        create=$(get_create_event "$vote_id") || return 1
+        vote_def=$(get_vote_definition "$vote_id") || return 1
+        status=$(get_vote_status "$vote_id") || return 1
+        if [[ -n "$start" ]]; then
+            results=$(get_vote_results "$vote_id" "$start" "$end") || return 1
+        else
+            results=$(get_vote_results "$vote_id") || return 1
+        fi
+        section=$(write_vote_section "$create" "$vote_def" "$status" "$results" "$period_label") || return 1
+        sections+=("$section")
+    done
+
+    local latex_content
+    latex_content=$(write_author_latex "$author_id" "$period_label" "${sections[@]}") || return 1
+    compile_report "$latex_content" "$output_file" || return 1
+    echo "Rapport PDF généré avec succès :"
+    echo "$output_file"
+    return 0
+}
+
+stat_single_vote() {
     local search_mode="auto"
 
     case "${1-}" in
@@ -662,7 +738,7 @@ stat_vote() {
     esac
 
     if (( $# != 1 && $# != 3 )) || [[ -z "$1" ]]; then
-        echo "Erreur : usage statvote [-n|-i] <idVote|nomVote> [debut fin]" >&2
+        echo "Erreur : usage statvote [-n|-i|-u] <idVote|nomVote|author_id> [debut fin]" >&2
         return 1
     fi
 
@@ -711,10 +787,9 @@ stat_vote() {
     fi
 
     # Générer le rapport
-    if ! generate_vote_report "$create" "$vote_def" "$status" "$results" "$output_file" "$period_label"; then
-        echo "Erreur : impossible de générer le rapport." >&2
-        return 1
-    fi
+    local latex_content
+    latex_content=$(write_vote_latex "$create" "$vote_def" "$status" "$results" "$period_label") || return 1
+    compile_report "$latex_content" "$output_file" || return 1
 
     echo "Rapport PDF généré avec succès :"
     echo "$output_file"
@@ -761,10 +836,9 @@ sys_vote() {
         output_file="$report_dir/sysvote-${now}.pdf"
     fi
 
-    if ! generate_system_report "$stats" "$output_file" "$period_label"; then
-        echo "Erreur: impossible de générer le rapport" >&2
-        return 1
-    fi
+    local latex_content
+    latex_content=$(write_system_latex "$stats" "$period_label") || return 1
+    compile_report "$latex_content" "$output_file" || return 1
 
     echo "Rapport PDF généré avec succès :"
     echo "$output_file"
