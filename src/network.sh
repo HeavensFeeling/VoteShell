@@ -120,7 +120,7 @@ sync_peers() (
 
     echo "Récupération des journaux distants..."
 
-    while IFS='|' read -r host port; do
+    while IFS='|' read -r host port || [[ -n "$host" ]]; do
         [[ -n "$host" && "$host" != \#* ]] || continue
 
         (( total += 1 ))
@@ -238,7 +238,7 @@ broadcast_journal() (
     echo "Diffusion du journal local..."
 
     # Envoyer la copie du journal à chaque pair
-    while IFS='|' read -r host port; do
+    while IFS='|' read -r host port || [[ -n "$host" ]]; do
         [[ -n "$host" && "$host" != \#* ]] || continue
 
         (( total += 1 ))
