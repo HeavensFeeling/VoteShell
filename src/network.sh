@@ -168,19 +168,23 @@ push_journal() (
     size=$(wc -c < "$journal") || return 1
     (( size <= 1048576 )) || return 1
     hash=$(sha256sum -- "$journal") || return 1
+    hash=${hash%% *}
 
     set -o pipefail
 
     # Envoyer l'en-tête puis le journal sur la même connexion
     response=$(
         {
-            printf 'VOTESHELL|1|PUSH_JOURNAL|%s|%s\n' "$size" "${hash%% *}" &&
-            cat -- "$journal"
+            printf 'VOTESHELL|1|PUSH_JOURNAL|%s|%s\n' "$size" "$hash" && cat -- "$journal"
         } | timeout 35s socat -t 30 - "TCP4:$host:$port,connect-timeout=2"
     ) || return 1
 
     # Vérifier que le pair a accepté le journal
-    [[ "$response" == 'VOTESHELL|1|OK' ]]
+    if [[ "$response" == 'VOTESHELL|1|OK' ]]; then
+        return 0
+    fi
+
+    return 1
 )
 
 # Diffuser une copie cohérente du journal à tous les pairs
