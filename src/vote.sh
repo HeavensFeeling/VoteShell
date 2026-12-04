@@ -390,6 +390,12 @@ repvote() {
     local vote_id
     vote_id=$(resolve_vote "$1" "$search_mode") || return 1
 
+    # Récupérer la définition actuelle du vote et calculer son empreinte
+    local vote_def definition_hash
+    vote_def=$(get_vote_definition "$vote_id") || return 1
+    definition_hash=$(printf '%s' "$vote_def" | sha256sum) || return 1
+    definition_hash="${definition_hash%% *}"
+
     # Mettre les réponses choisies dans un tableau
     shift 1
     local -a choices=("$@")
@@ -413,7 +419,7 @@ repvote() {
     fi
 
     local payload
-    printf -v payload '%s|%s|%s|%s|%s|%s|%s' "1" "$event_type" "$vote_id" "$timestamp" "$USER_ID" "$choicesReply" "$public_key64"
+    printf -v payload '%s|%s|%s|%s|%s|%s|%s|%s' "1" "$event_type" "$vote_id" "$timestamp" "$USER_ID" "$choicesReply" "$definition_hash" "$public_key64"
 
     # SIGNER LE PAYLOAD
     local operation_file signature_file signature64

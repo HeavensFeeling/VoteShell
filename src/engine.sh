@@ -238,8 +238,8 @@ accept_reply_event() {
         return 1
     fi
 
-    local version type vote_id created_at voter_id choices public_key64 signature64
-    IFS='|' read -r version type vote_id created_at voter_id choices public_key64 signature64 <<< "$event"
+    local version type vote_id voter_id definition_hashRep public_key64
+    IFS='|' read -r version type vote_id _ voter_id _ definition_hashRep public_key64 _ <<< "$event"
 
     # Vérifier que le vote est actuellement OPEN
     local status
@@ -268,6 +268,17 @@ accept_reply_event() {
         fi
     else
         echo "Erreur : impossible de lire le fichier events.log ." >&2
+        return 1
+    fi
+
+    # Vérifier que la réponse correspond à la définition actuelle du vote
+    local vote_def definition_hash
+    vote_def=$(get_vote_definition "$vote_id" "$journal") || return 1
+    definition_hash=$(printf '%s' "$vote_def" | sha256sum) || return 1
+    definition_hash=${definition_hash%% *}
+
+    if [[ "$definition_hash" != "$definition_hashRep" ]]; then
+        echo "Erreur: réponse a un vote pour laquelle la définition a changé entre temps, réponse refusé." >&2
         return 1
     fi
 

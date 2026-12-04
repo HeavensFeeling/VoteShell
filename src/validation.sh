@@ -395,13 +395,13 @@ verify_reply_event() {
 
     # Vérifier le nombre de champs
     local separators="${event//[^|]/}"
-    if [[ ${#separators} -ne 7 ]]; then
+    if [[ ${#separators} -ne 8 ]]; then
         echo "Erreur : format d'événement invalide." >&2
         return 1
     fi
 
-    local version type vote_id created_at voter_id choices public_key64 signature64
-    IFS='|' read -r version type vote_id created_at voter_id choices public_key64 signature64 <<< "$event"
+    local version type vote_id created_at voter_id choices definition_hash public_key64 signature64
+    IFS='|' read -r version type vote_id created_at voter_id choices definition_hash public_key64 signature64 <<< "$event"
 
     # Vérifier la version et le type
     if [[ "$version" != "1" || ("$type" != "REPLY" && "$type" != "UPDATE_REPLY") ]]; then
@@ -412,6 +412,12 @@ verify_reply_event() {
     # Vérifier les champs obligatoires
     if [[ -z "$vote_id" || -z "$created_at" || -z "$voter_id" || -z "$choices" || -z "$public_key64" || -z "$signature64" ]]; then
         echo "Erreur : champs obligatoires manquants." >&2
+        return 1
+    fi
+
+    #Vérifier que le hash de la definition est composé de 64 caractères hexadecimaux
+    if ! [[ "$definition_hash" =~ ^[0-9a-f]{64}$ ]]; then
+        echo "Erreur: le hash doit être composé de 64 caractères." >&2
         return 1
     fi
 
