@@ -46,34 +46,10 @@ merge_journal() (
     if (( remote_size > local_size )) && cmp -s -n "$local_size" -- "$remote" "$EVENTS_FILE"; then
         cp -- "$remote" "$candidate" || return 1
     else
-        # Les journaux divergent : rechercher les conflits
-        local conflict_status
-
-        has_merge_conflicts "$EVENTS_FILE" "$remote"
-        conflict_status=$?
-
-        case "$conflict_status" in
-            0)
-                echo "Synchronisation : conflit entre événements." >&2
-                return 1
-                ;;
-            1)
-                # Aucun conflit détecté
-                ;;
-            *)
-                echo "Synchronisation : erreur technique." >&2
-                return 1
-                ;;
-        esac
+        # Les journaux divergent
 
         # Construire le journal fusionné
         combine_journals "$EVENTS_FILE" "$remote" > "$candidate" || return 1
-
-        # Vérifier que les historiques conservent leur ordre
-        if ! preserves_event_order "$EVENTS_FILE" "$candidate" || ! preserves_event_order "$remote" "$candidate"; then
-            echo "Synchronisation : ordre des événements ambigu." >&2
-            return 1
-        fi
 
         # Le moteur décide si les événements peuvent coexister
         replay_journal "$candidate" || return 1
@@ -94,129 +70,110 @@ merge_journal() (
     return 0
 )
 
-combine_journals() (
-    set -o pipefail
-
-    if (( $# != 2 )); then
-        echo "Erreur : deux journaux attendus." >&2
-        return 1
-    fi
-
+# Fusionner deux journaux en conservant leur ordre chronologique et relatif
+combine_journals() {
     local local_journal="$1" remote_journal="$2"
 
-    if [[ ! -f "$local_journal" || ! -r "$local_journal" || ! -f "$remote_journal" || ! -r "$remote_journal" ]]; then
-        echo "Erreur : journal inaccessible." >&2
-        return 1
-    fi
-
-    if ! LC_ALL=C sort -u -- "$local_journal" "$remote_journal" | LC_ALL=C sort -t '|' -k4,4n; then
-        echo "Erreur : impossible de combiner les journaux." >&2
-        return 1
-    fi
-
-    return 0
-)
-
-# Détecter les conflits entre événements propres à chaque journal
-# Détecter les conflits entre les événements exclusifs des deux journaux.
-# Retour : 0 = conflit, 1 = aucun conflit, 2 = erreur technique.
-has_merge_conflicts() (
-    if (( $# != 2 )); then
-        echo "Erreur : deux journaux attendus." >&2
-        return 2
-    fi
-
-    local local_journal="$1" remote_journal="$2"
-
-    if [[ ! -f "$local_journal" || ! -r "$local_journal" || ! -f "$remote_journal" || ! -r "$remote_journal" ]]; then
-        echo "Erreur : journal inaccessible." >&2
-        return 2
-    fi
-
-    # Créer un répertoire temporaire, supprimé à la fin du sous-shell
-    local temp_dir
-    temp_dir=$(mktemp -d) || return 2
-    trap 'rm -rf -- "$temp_dir"' EXIT
-
-    # Trier les journaux et supprimer les doublons pour utiliser comm
-    LC_ALL=C sort -u -- "$local_journal" > "$temp_dir/local_sorted" || return 2
-    LC_ALL=C sort -u -- "$remote_journal" > "$temp_dir/remote_sorted" || return 2
-
-    # Extraire les événements présents uniquement dans le journal local
-    LC_ALL=C comm -23 "$temp_dir/local_sorted" "$temp_dir/remote_sorted" > "$temp_dir/local_only" || return 2
-
-    # Extraire les événements présents uniquement dans le journal distant
-    LC_ALL=C comm -13 "$temp_dir/local_sorted" "$temp_dir/remote_sorted" > "$temp_dir/remote_only" || return 2
-
-    local conflict
-
-    # Comparer les événements exclusifs des deux journaux
-    if ! conflict=$(awk -F '|' '
-        # Premier fichier : événements exclusivement locaux
+    LC_ALL=C awk -F '|' '
+        # Charger le journal local
         FILENAME == ARGV[1] {
-            # Mémoriser les identifiants des votes modifiés localement
-            if ($2 == "EDIT") {
-                local_edits[$3] = 1
+            # Refuser les doublons internes au journal
+            if ($0 in posA) {
+                failed = 1
+                exit 1
             }
-            # Mémoriser les identifiants des votes ayant reçu une réponse locale
-            else if ($2 == "REPLY" || $2 == "UPDATE_REPLY") {
-                local_replies[$3] = 1
-            }
-        }
 
-        # Deuxième fichier : événements exclusivement distants
-        FILENAME == ARGV[2] {
-            # Conflit si un vote modifié à distance a été modifié
-            # ou a reçu une réponse de notre côté
-            if ($2 == "EDIT" && ($3 in local_replies || $3 in local_edits)) {
-                conflit = 1
-            }
-            # Conflit si une réponse distante concerne un vote modifié localement
-            else if (($2 == "REPLY" || $2 == "UPDATE_REPLY") && $3 in local_edits) {
-                conflit = 1
-            }
-        }
-
-        # Transmettre le résultat à Bash : 1 si conflit, 0 sinon
-        END {
-            printf "%d\n", conflit
-        }
-    ' "$temp_dir/local_only" "$temp_dir/remote_only"); then
-        return 2
-    fi
-
-    # Convertir le résultat AWK en code de retour Bash
-    if [[ "$conflict" == "1" ]]; then
-        return 0
-    fi
-
-    return 1
-)
-
-# Vérifier que le candidat conserve l'ordre des événements du journal source
-preserves_event_order() {
-    if (( $# != 2 )); then
-        return 2
-    fi
-
-    local source="$1" candidate="$2"
-
-    LC_ALL=C awk '
-        FILENAME == ARGV[1] {
-            positions[$0] = FNR
+            na++
+            a[na] = $0       # Événement complet
+            ta[na] = $4 + 0  # Timestamp sous forme numérique
+            posA[$0] = na    # Position de cet événement dans le journal
             next
         }
 
+        # Charger le journal distant selon le même principe
         FILENAME == ARGV[2] {
-            if (!($0 in positions)) {
+            if ($0 in posB) {
+                failed = 1
                 exit 1
             }
 
-            if (positions[$0] <= previous) {
-                exit 1
-            }
-
-            previous = positions[$0]
+            nb++
+            b[nb] = $0
+            tb[nb] = $4 + 0
+            posB[$0] = nb
+            next
         }
-    ' "$candidate" "$source"
+
+        END {
+            # Ne pas effectuer la fusion si le chargement a échoué
+            if (failed) exit 1
+
+            # Curseurs de parcours des deux journaux
+            i = j = 1
+
+            # Continuer tant que des événements restent à traiter
+            while (i <= na || j <= nb) {
+
+                # Si un journal est épuisé, récupérer les événements restants du second journal
+                if (i > na) {
+                    print b[j]
+                    j++
+                }
+                else if (j > nb) {
+                    print a[i]
+                    i++
+                }
+
+                # Événement commun : ne conserver que son unique occurrence et avancer les deux curseurs
+                else if (a[i] == b[j]) {
+                    print a[i]
+                    i++
+                    j++
+                }
+
+                # Timestamps différents : écrire le plus ancien événement
+                else if (ta[i] < tb[j]) {
+                    print a[i]
+                    i++
+                }
+                else if (ta[i] > tb[j]) {
+                    print b[j]
+                    j++
+                }
+
+                # Timestamps identiques : respecter les contraintes imposées par chacun des deux journaux
+                else {
+                    # Un événement commun situé plus loin dans le second journal doit attendre que son curseur le rejoigne
+                    waitA = (a[i] in posB) && posB[a[i]] > j
+                    waitB = (b[j] in posA) && posA[b[j]] > i
+
+                    # Si chacun doit attendre l autre, aucun ordre commun ne permet de conserver les deux historiques
+                    if (waitA && waitB) {
+                        exit 1
+                    }
+
+                    # Faire progresser le curseur du journal qui impose des événements avant leur événement commun
+                    if (waitA) {
+                        print b[j]
+                        j++
+                    }
+                    else if (waitB) {
+                        print a[i]
+                        i++
+                    }
+
+                    # Sans contrainte entre les deux événements courants, utiliser un ordre lexicographique pour garantir
+                    # le même résultat indépendamment du pair qui fusionne
+                    else if (a[i] < b[j]) {
+                        print a[i]
+                        i++
+                    }
+                    else {
+                        print b[j]
+                        j++
+                    }
+                }
+            }
+        }
+    ' "$local_journal" "$remote_journal"
 }
