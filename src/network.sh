@@ -102,26 +102,48 @@ fetch_journal() (
 
 # Synchronise le journal local avec l'ensemble des pairs listés dans PEERS_FILE
 sync_peers() (
-    # Si aucun fichier de pairs n'existe encore, rien à synchroniser
-    [[ -f "$PEERS_FILE" ]] || return 0
+    if (( $# != 0 )); then
+        echo "Erreur: cette fonction ne prend aucun argument." >&2
+        return 1
+    fi
+
+    if [[ ! -f "$PEERS_FILE" ]]; then
+        echo "Aucun pair configuré."
+        return 0
+    fi
 
     local temp_dir host port
+    local total=0 success=0
+
     temp_dir=$(mktemp -d) || return 1
-    # Supprimer le dossier temporaire à la fin du sous-shell
     trap 'rm -rf -- "$temp_dir"' EXIT
 
-    # Parcourir chaque pair configuré ( format "ip|port")
+    echo "Récupération des journaux distants..."
+
     while IFS='|' read -r host port; do
-        # Ignorer les lignes vides et les commentaires (#)
         [[ -n "$host" && "$host" != \#* ]] || continue
 
-        # Télécharger le journal du pair puis fusionner les nouveaux événements
-        if fetch_journal "$host" "$port" "$temp_dir/remote.log"; then
-            merge_journal "$temp_dir/remote.log"
+        (( total += 1 ))
+
+        # Récupérer le journal distant
+        if ! fetch_journal "$host" "$port" "$temp_dir/remote.log"; then
+            echo "[ERREUR] $host:$port - Pair inaccessible ou transfert invalide." >&2
+            continue
         fi
+
+        # Fusionner le journal reçu
+        if merge_journal "$temp_dir/remote.log" > /dev/null; then
+            echo "[OK] $host:$port - Journal synchronisé."
+            (( success += 1 ))
+        else
+            echo "[ERREUR] $host:$port - Fusion impossible." >&2
+        fi
+
     done < "$PEERS_FILE"
 
-    return 0
+    echo "Synchronisation : $success/$total pair(s)."
+
+    (( success == total ))
 )
 
 SYNC_PID=""
@@ -189,9 +211,18 @@ push_journal() (
 
 # Diffuser une copie cohérente du journal à tous les pairs
 broadcast_journal() (
-    [[ -f "$PEERS_FILE" ]] || return 0
+    if (( "$#" != 0 )); then
+        echo "Erreur: cette fonction ne prend aucun argument." >&2
+        return 1
+    fi
+
+    if [[ ! -f "$PEERS_FILE" ]]; then
+        echo "Aucun pair configuré."
+        return 0
+    fi
 
     local temp_dir lock_fd host port
+    local total=0 success=0
 
     temp_dir=$(mktemp -d) || return 1
     trap 'rm -rf -- "$temp_dir"' EXIT
@@ -204,15 +235,24 @@ broadcast_journal() (
 
     exec {lock_fd}>&-
 
+    echo "Diffusion du journal local..."
+
     # Envoyer la copie du journal à chaque pair
     while IFS='|' read -r host port; do
         [[ -n "$host" && "$host" != \#* ]] || continue
 
-        if ! push_journal "$host" "$port" "$temp_dir/events.log"; then
-            printf 'Diffusion impossible vers %s:%s\n' "$host" "$port" >&2
+        (( total += 1 ))
+
+        if push_journal "$host" "$port" "$temp_dir/events.log"; then
+            echo "[OK] $host:$port - Journal accepté."
+            (( success += 1 ))
+        else
+            echo "[ERREUR] $host:$port - Diffusion impossible." >&2
         fi
 
     done < "$PEERS_FILE"
 
-    return 0
+    echo "Diffusion : $success/$total pair(s)."
+
+    (( success == total ))
 )

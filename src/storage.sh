@@ -25,6 +25,11 @@ append_event() {
 }
 
 clear_journal() (
+    if (( "$#" != 0 )); then
+        echo "Erreur: cette fonction ne prend aucun argument." >&2
+        return 1
+    fi
+
     local confirmation lock_fd
 
     echo "Attention : tous les événements locaux seront supprimés."

@@ -125,13 +125,13 @@ while true; do
             sys_vote "${cmd_args[@]}"
             ;;
         pull)
-            sync_peers
+            sync_peers "${cmd_args[@]}"
             ;;
         push)
-            broadcast_journal
+            broadcast_journal "${cmd_args[@]}"
             ;;
         clear)
-            clear_journal
+            clear_journal "${cmd_args[@]}"
             ;;
         "")
             continue

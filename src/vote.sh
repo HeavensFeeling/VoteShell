@@ -312,6 +312,17 @@ catvote() {
       return 1
   fi
 
+  local status
+  if ! status=$(get_vote_status "$vote_id"); then
+      echo "Erreur : impossible de récupérer l'état du vote." >&2
+      return 1
+  fi
+
+  if [[ "$status" == "DELETED" ]]; then
+      echo "Erreur : ce vote a été supprimé." >&2
+      return 1
+  fi
+
   # on ne vérifie pas le CREATE, a ce stade la events.log est considéré fiable
 
   # on représente notre vote
@@ -326,6 +337,7 @@ catvote() {
   echo
   echo "Identifiant: $vote_id"
   echo "Vote accessible du $(date -d "@$created_at" '+%Y-%m-%d %H:%M') au $(date -d "@$expires" '+%Y-%m-%d %H:%M')"
+  echo "Etat actuel du vote : $status"
 
   if [[ -z "$display_name" ]]; then
     echo "Auteur Anonyme"
