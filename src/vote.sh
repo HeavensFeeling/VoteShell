@@ -193,8 +193,9 @@ newvote() {
     return 1
   fi
 
-      echo "Création accepté pour le vote :"
-      echo "$vote_id ."
+      echo "Création acceptée pour le vote :"
+      echo "Identifiant du vote : $vote_id"
+      echo "Identifiant de l'auteur : $USER_ID"
 
   if [[ -z "$display_name" ]]; then
       echo "Auteur affiché : Anonyme"
@@ -270,8 +271,9 @@ close_vote() {
       return 1
   fi
 
-  echo "Fermeture accepté pour le vote :"
-  echo "$vote_id ."
+  echo "Fermeture acceptée pour le vote :"
+  echo "Identifiant du vote : $vote_id"
+  echo "Identifiant de l'auteur : $USER_ID"
 }
 
 catvote() {
@@ -336,6 +338,7 @@ catvote() {
 
   echo
   echo "Identifiant: $vote_id"
+  echo "Identifiant de l'auteur : $author_id"
   echo "Vote accessible du $(date -d "@$created_at" '+%Y-%m-%d %H:%M') au $(date -d "@$expires" '+%Y-%m-%d %H:%M')"
   echo "Etat actuel du vote : $status"
 
@@ -403,8 +406,9 @@ repvote() {
     vote_id=$(resolve_vote "$1" "$search_mode") || return 1
 
     # Récupérer la définition actuelle du vote et calculer son empreinte
-    local vote_def definition_hash
+    local vote_def definition_hash author_id
     vote_def=$(get_vote_definition "$vote_id") || return 1
+    IFS='|' read -r _ _ _ _ author_id _ <<< "$vote_def"
     definition_hash=$(printf '%s' "$vote_def" | sha256sum) || return 1
     definition_hash="${definition_hash%% *}"
 
@@ -472,13 +476,14 @@ repvote() {
         return 1
     fi
 
-    if ((modify)); then
+    if (( modify )); then
         echo "Modification de réponse acceptée pour le vote :"
-        echo "$vote_id"
     else
         echo "Réponse acceptée pour le vote :"
-        echo "$vote_id"
     fi
+
+    echo "Identifiant du vote : $vote_id"
+    echo "Identifiant de l'auteur : $author_id"
 }
 
 resultvote() {
@@ -512,8 +517,8 @@ resultvote() {
 
     # on ne vérifie pas le CREATE, a ce stade la events.log est considéré fiable
 
-    local name64 question64 mode options64
-    IFS='|' read -r _ _ _ _ _ _ name64 question64 mode _ options64 _ <<< "$vote_def"
+    local name64 question64 mode options64 author_id
+    IFS='|' read -r _ _ _ _ author_id _ name64 question64 mode _ options64 _ <<< "$vote_def"
 
     # Décoder les informations du vote
     local -a options
@@ -544,8 +549,10 @@ resultvote() {
 
     # Afficher l'en-tête
     printf 'Résultat : %s\n' "$name"
+    printf 'Identifiant du vote : %s\n' "$vote_id"
+    printf "Identifiant de l'auteur : %s\n" "$author_id"
     printf 'Question : %s\n' "$question"
-    printf 'Mode     : %s\n' "$mode"
+    printf 'Mode : %s\n' "$mode"
     printf 'Participants : %d\n\n' "$total_voters"
 
     # Afficher l'histogramme ASCII (barre de 20 caractères)
@@ -655,8 +662,9 @@ rmvote() {
         return 1
     fi
 
-    echo "Suppression accepté pour le vote :"
-    echo "$vote_id ."
+    echo "Suppression acceptée pour le vote :"
+    echo "Identifiant du vote : $vote_id"
+    echo "Identifiant de l'auteur : $USER_ID"
 }
 
 # Sélectionner le rapport par vote ou par identifiant cryptographique.

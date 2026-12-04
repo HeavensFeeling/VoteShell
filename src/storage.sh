@@ -3,8 +3,8 @@
 EVENTS_FILE="$PROJECT_DIR/data/events.log"
 
 init_storage() {
-  mkdir -p -- "$(dirname -- "$EVENTS_FILE")"
-  touch -- "$EVENTS_FILE"
+    mkdir -p -- "$(dirname -- "$EVENTS_FILE")" || return 1
+    touch -- "$EVENTS_FILE" "$PEERS_FILE" || return 1
 }
 
 append_event() {

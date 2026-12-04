@@ -25,8 +25,8 @@ init_storage || exit 1
 init_identity || exit 1
 replay_journal || exit 1
 
-# Activer le réseau seulement si un fichier de pairs a été configuré.
-if [[ -f "$PEERS_FILE" ]]; then
+# Activer le réseau seulement si un fichier de pairs a été configuré et n'est pas vide
+if [[ -s "$PEERS_FILE" ]]; then
     if start_network; then
         trap 'stop_sync; stop_network' EXIT
         trap 'exit 130' INT

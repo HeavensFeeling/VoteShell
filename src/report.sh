@@ -31,8 +31,8 @@ latex_escape() {
 # Écrit le contenu LaTeX d’un vote, sans en-tête ni fin de document
 write_vote_section() {
     local create="$1" vote_def="$2" status="$3" results="$4" period_label="$5"
-    local created_at vote_id display_name64 name64 question64 mode expires options64
-    IFS='|' read -r _ _ _ created_at _ <<< "$create"
+    local created_at vote_id author_id display_name64 name64 question64 mode expires options64
+    IFS='|' read -r _ _ _ created_at author_id _ <<< "$create"
     IFS='|' read -r _ _ vote_id _ _ display_name64 name64 question64 mode expires options64 _ <<< "$vote_def"
 
     local name question author created_date end_date
@@ -99,6 +99,7 @@ write_vote_section() {
     printf '\\textbf{Question :} %s\\par\n' "$(latex_escape "$question")"
     printf '\\textbf{Identifiant :} %s\\par\n' "$(latex_escape "$vote_id")"
     printf '\\textbf{Auteur :} %s\\par\n' "$(latex_escape "$author")"
+    printf "\\\\textbf{Identifiant de l'auteur :} %s\\\\par\n" "$(latex_escape "$author_id")"
     printf '\\textbf{Création :} %s\\par\n' "$created_date"
     printf '\\textbf{Fin prévue :} %s\\par\n' "$end_date"
     printf '\\textbf{Mode :} %s \\quad \\textbf{État :} %s\\par\n' "$mode" "$status"

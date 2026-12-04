@@ -214,7 +214,7 @@ verify_close_event() {
 
     # Vérifier que CLOSE annonce le même auteur que CREATE
     if [[ "$author_idClose" != "$author_idCreate" ]]; then
-        echo "Erreur : le CLOSE annonce un autre auteur." >&2
+        echo "Erreur : seul l'auteur du vote peut le cloturer." >&2
         return 1
     fi
 
